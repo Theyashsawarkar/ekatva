@@ -2,6 +2,14 @@
 
 Newest first. Releases are tags (`vX.Y.Z`); every package's `version` moves together.
 
+## v0.4.0 -- 2026-11-30
+
+- **The fingerprint page is plain black** (option A of ~/Documents/mockups/ekatva-unlock-dark.html): the plum glow behind it is gone, so the page you open the app on is true black like the rest (the page colour in light mode).
+- **All black, drawn by hairlines** (design B, ~/Documents/mockups/ekatva-true-black.html): in dark mode the panels, tiles, sheets and the tab bar are black too, each drawn by a fine warm hairline (`edge`); pressed and chosen things lift a little (`lift`); colour only where it means something. The Jyoti tile is black with its mandala; the light mode has the same tokens, soft. The device tile's corner is the route alone: Wi-Fi on the same network, the globe through the tunnel (no "Away").
+- **A connecting screen** (~/Documents/mockups/ekatva-connecting.html, option 1): while the phone isn't linked, Home is the phone and the laptop with the line between them, travelling while it connects, broken when it can't, with when it last saw the laptop, a countdown to the next try, the reason, Try now, and the way into what the phone keeps on its own. It replaces the one-line bar above empty tiles.
+- **True dark, and a light mode.** Dark is now true dark: the page is pure black (an OLED turns those pixels off), the panels and tiles rise from it in the warm plums, the terminal is black too, and the splash and window match. A light mode follows the phone's setting: lacquer and brass by day, warm parchment rather than white, panels a step brighter, dark ink, the meaning colours deepened to keep their contrast; the Jyoti and record tiles keep their own dark, like pictures. The palette is chosen as the app starts (`mode` in ui/theme.ts); when the phone switches, the app's JS reloads in place through the new native `reloadApp()` (ReactHost), so every screen takes the other palette.
+- The demo shooter (`scripts/demo/shoot.sh`) takes another APK through `EKATVA_APK` (the release APK is arm64 only; an x86_64 emulator needs its own build) and retries the install while the emulator's package manager comes up.
+
 ## v0.3.0 -- 2026-11-28
 
 - **Jyoti's tile is the mandala** (the user's pick from ~/Documents/mockups/ekatva-jyoti-cards-3.html): the bar's own diya (an outline flame in sky for Akhaṇḍa, a filled one in kesari for Nandādīpa, unlit for Śānta) ringed by fine petals, none lit for Śānta, two rings for Akhaṇḍa, three for Nandādīpa, hanging off the tile's top right as the flame did. The swipe, the panes, the words and the pager stay; the background, rim and colours follow the diya. `mandala()` in ui/jyoti-art.ts; `jyoti-art.mjs` also writes `mandala-*.svg` for Darpaṇa.

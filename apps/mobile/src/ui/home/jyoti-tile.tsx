@@ -37,16 +37,18 @@ const SAYS: Record<JyotiLevel, string> = {
 };
 /** The level's colour, the diya's (the bar's): lilac, sky, kesari. */
 const COLOR: Record<JyotiLevel, string> = DIYA_COLOR;
+/** Design B: black, whatever the level (in light mode too: it's a picture); the mandala is the colour. */
 const BG: Record<JyotiLevel, [string, string]> = {
-  off: ["#221d2a", "#16131b"],
-  on: ["#13263b", "#0b141e"],
-  high: ["#371c12", "#1b110d"],
+  off: ["#000000", "#000000"],
+  on: ["#000000", "#000000"],
+  high: ["#000000", "#000000"],
 };
-/** The edge: brighter at the top left, where the light falls. */
+/** The edge: design B's warm hairline, the same at every level. */
+const HAIR = "rgba(236,224,206,0.14)";
 const RIM: Record<JyotiLevel, [string, string, string]> = {
-  off: ["rgba(236,224,206,0.22)", "rgba(236,224,206,0.05)", "rgba(236,224,206,0.03)"],
-  on: ["rgba(143,214,236,0.70)", "rgba(143,214,236,0.18)", "rgba(143,214,236,0.10)"],
-  high: ["rgba(247,176,125,0.80)", "rgba(247,176,125,0.24)", "rgba(247,176,125,0.14)"],
+  off: [HAIR, HAIR, HAIR],
+  on: [HAIR, HAIR, HAIR],
+  high: [HAIR, HAIR, HAIR],
 };
 const TRACK = 30;
 const PILL = 12;
@@ -236,7 +238,7 @@ const TOUCH = 48;
 
 const s = StyleSheet.create({
   rim: { flex: 1, borderRadius: 26, padding: 1 },
-  inner: { flex: 1, borderRadius: 25, overflow: "hidden", backgroundColor: "#1b1622" },
+  inner: { flex: 1, borderRadius: 25, overflow: "hidden", backgroundColor: "#000000" },
   pane: {
     height: "100%",
     paddingTop: 14,

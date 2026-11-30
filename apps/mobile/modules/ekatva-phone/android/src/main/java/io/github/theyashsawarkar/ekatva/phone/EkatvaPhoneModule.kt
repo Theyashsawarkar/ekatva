@@ -188,6 +188,15 @@ class EkatvaPhoneModule : Module() {
       stopBeacons()
     }
 
+    // ---- the theme: light or dark is chosen as the app starts (ui/theme.ts); when
+    // the phone's setting changes, the JS reloads in place (the new architecture's
+    // ReactHost, release builds too), so the whole app takes the other palette.
+    Function("reloadApp") {
+      UiThreadUtil.runOnUiThread {
+        (context.applicationContext as? com.facebook.react.ReactApplication)?.reactHost?.reload("light or dark changed")
+      }
+    }
+
     // ---- the vault: ekatva's keys behind your fingerprint or screen lock (VaultKey.kt)
     Function("vaultExists") { VaultKey.exists(context) }
 

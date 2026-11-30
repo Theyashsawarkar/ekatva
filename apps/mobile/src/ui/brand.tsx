@@ -85,19 +85,12 @@ export function Shloka() {
   );
 }
 
-/** The lock screen's light: a soft plum glow above the middle, fading into ink. */
+/**
+ * The lock screen's page: plain black in dark mode, the page colour in light
+ * (2026-11-30, option A of ~/Documents/mockups/ekatva-unlock-dark.html: no glow).
+ */
 export function LockGlow() {
-  // A native radial gradient: no full-screen SVG bitmap drawn before the first unlock.
   return (
-    <View
-      style={[
-        StyleSheet.absoluteFill,
-        {
-          backgroundColor: k.ink,
-          experimental_backgroundImage: `radial-gradient(circle at 50% 30%, #2a2231 0%, ${k.ink} 65%)`,
-        },
-      ]}
-      pointerEvents="none"
-    />
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: k.ink }]} pointerEvents="none" />
   );
 }

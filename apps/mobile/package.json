@@ -1,6 +1,6 @@
 {
   "name": "@ekatva/mobile",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "The phone side: the ekatva Android app (React Native, Expo).",
   "main": "index.js",

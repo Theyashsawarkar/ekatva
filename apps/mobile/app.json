@@ -2,12 +2,12 @@
   "expo": {
     "name": "ekatva",
     "slug": "ekatva",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "ekatva",
-    "userInterfaceStyle": "dark",
-    "backgroundColor": "#16121b",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#000000",
     "android": {
       "package": "io.github.theyashsawarkar.ekatva",
       "adaptiveIcon": {
@@ -55,7 +55,8 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#16121b",
+          "backgroundColor": "#f3eee5",
+          "dark": { "backgroundColor": "#000000", "image": "./assets/images/splash.png" },
           "image": "./assets/images/splash.png",
           "imageWidth": 120
         }

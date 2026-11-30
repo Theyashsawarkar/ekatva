@@ -174,7 +174,9 @@ export function LevelTile({
           flex: 1,
           justifyContent: "flex-end",
           borderRadius: 999,
-          backgroundColor: "#17131c",
+          backgroundColor: k.tile,
+          borderWidth: 1,
+          borderColor: k.edge,
           opacity: disabled ? 0.45 : 1,
         }}
         onLayout={(e) => {

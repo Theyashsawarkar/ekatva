@@ -37,7 +37,7 @@ export const PALETTE = [
 
 /** Text with no colour of its own, and the terminal's black. */
 export const FG = "#e6dfd5";
-export const BG = "#120f17";
+export const BG = "#000000";
 
 const hex = (n: number) => n.toString(16).padStart(2, "0");
 

@@ -2,15 +2,16 @@ import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
-import { BackHandler, StyleSheet, View } from "react-native";
+import { Appearance, BackHandler, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { phone } from "../../modules/ekatva-phone";
 import { AppRequests } from "../ui/app-requests";
 import { ErrorBoundary } from "../ui/error-boundary";
 import { Toaster } from "../ui/lac";
 import { RingBanner } from "../ui/ring-banner";
 import { AppProvider, useApp } from "../ui/state";
-import { k } from "../ui/theme";
+import { k, mode } from "../ui/theme";
 import Unlock from "./unlock";
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -32,12 +33,21 @@ export default function Root() {
     const t = setTimeout(hide, 1500);
     return () => clearTimeout(t);
   }, []);
+  // The phone switched light or dark: every screen's styles were made with the
+  // other palette, so the app reloads in place (ui/theme.ts reads it anew).
+  useEffect(() => {
+    const sub = Appearance.addChangeListener(({ colorScheme }) => {
+      const next = colorScheme === "light" ? "light" : "dark";
+      if (next !== mode) phone?.reloadApp();
+    });
+    return () => sub.remove();
+  }, []);
   return (
     <ErrorBoundary>
       <GestureHandlerRootView style={{ flex: 1, backgroundColor: k.ink }} onLayout={hide}>
         <SafeAreaProvider>
           <AppProvider>
-            <StatusBar style="light" />
+            <StatusBar style={mode === "light" ? "dark" : "light"} />
             <Routes />
             <AppRequests />
             <RingBanner />

@@ -405,7 +405,7 @@ export default function Agent() {
         >
           <LinearGradient
             pointerEvents="none"
-            colors={["rgba(22,18,27,0)", k.ink]}
+            colors={["rgba(0,0,0,0)", k.ink]}
             style={{ position: "absolute", left: 0, right: 0, top: -28, height: 38 }}
           />
           {/* What waits for it: it can be told to take it now. */}

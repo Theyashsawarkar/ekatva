@@ -70,7 +70,7 @@ export function AppearanceTile({
             t.chip,
             {
               borderColor: on ? "rgba(239,231,220,0.45)" : "rgba(239,231,220,0.18)",
-              backgroundColor: on ? "rgba(15,12,19,0.45)" : "rgba(15,12,19,0.3)",
+              backgroundColor: on ? "rgba(0,0,0,0.45)" : "rgba(0,0,0,0.3)",
             },
           ]}
         >
@@ -170,7 +170,7 @@ const t = StyleSheet.create({
     borderRadius: 26,
     borderWidth: 1,
     borderColor: k.line,
-    backgroundColor: "#1a1520",
+    backgroundColor: k.tile,
     overflow: "hidden",
     marginTop: 12,
   },

@@ -15,6 +15,7 @@ import { AppearanceTile } from "../../ui/home/appearance-tile";
 import { DeviceTile } from "../../ui/home/device-tile";
 import { JyotiTile } from "../../ui/home/jyoti-tile";
 import { LevelTile } from "../../ui/home/level-tile";
+import { LinkWait } from "../../ui/home/link-wait";
 import { MediaTile } from "../../ui/home/media-tile";
 import { AsksRow, Tools } from "../../ui/home/parts";
 import { useAppearance } from "../../ui/home/use-appearance";
@@ -150,6 +151,15 @@ function LaptopHome() {
       </Page>
     );
 
+  // Not linked: the connecting screen, not Home's tiles with nothing in them.
+  if (link.status === "connecting" || link.status === "offline")
+    return (
+      <Page scroll={false}>
+        {head}
+        <LinkWait />
+      </Page>
+    );
+
   const ask = (agents.data ?? []).find((a) => a.question);
   const jyotiLevel: JyotiLevel = level ?? jyoti.data?.level ?? status.data?.jyoti ?? "off";
 
@@ -187,22 +197,6 @@ function LaptopHome() {
           <Pill label="Dismiss" onPress={() => dismissAlert(i)} />
         </View>
       ))}
-
-      {link.status !== "online" ? (
-        <View style={row}>
-          <Icon
-            name={link.status === "connecting" ? "sync" : "offline"}
-            size={18}
-            color={k.steel}
-          />
-          <Txt size={14} color={k.sub} style={{ flex: 1 }} lines={2}>
-            {link.status === "connecting"
-              ? "Connecting…"
-              : (link.status === "offline" && link.error && errorText(link.error)) ||
-                "Not connected"}
-          </Txt>
-        </View>
-      ) : null}
 
       {needed.length ? (
         <AsksRow

@@ -64,10 +64,8 @@ export function DeviceTile({
       </View>
       {via ? (
         <View style={net}>
-          <Icon name={via === "lan" ? "wifi" : "globe"} size={14} color={k.steel} />
-          <Txt size={12.5} color={k.steel}>
-            {via === "lan" ? "Direct" : "Away"}
-          </Txt>
+          {/* The route alone (2026-11-28): Wi-Fi on the same network, the globe through the tunnel. */}
+          <Icon name={via === "lan" ? "wifi" : "globe"} size={16} color={k.steel} />
         </View>
       ) : null}
     </Tile>

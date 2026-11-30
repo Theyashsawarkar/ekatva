@@ -37,7 +37,7 @@ export function Gauge({
           cx={size / 2}
           cy={size / 2}
           r={r}
-          stroke="rgba(255,255,255,0.1)"
+          stroke={c.line}
           strokeWidth={stroke}
           fill="none"
         />

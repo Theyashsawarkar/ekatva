@@ -101,6 +101,8 @@ interface Native {
     urgency: number | null,
   ): void;
   closeLaptopNotification(id: string): void;
+  /** Reloads the app's JS in place (the phone switched light or dark). */
+  reloadApp(): void;
   /** The vault (VaultKey.kt): sealed text behind the fingerprint or the screen lock. */
   vaultExists(): boolean;
   vaultWipe(): void;

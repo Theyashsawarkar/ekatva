@@ -81,7 +81,7 @@ function TabBar({
           gap: 6,
           padding: 6,
           borderRadius: 999,
-          backgroundColor: "rgba(32,26,38,0.96)",
+          backgroundColor: k.tile,
           borderWidth: 1,
           borderColor: k.line2,
           elevation: 14,

@@ -24,7 +24,7 @@ repo=$(cd "$here/../../../.." && pwd)
 sdk=${ANDROID_HOME:-$HOME/Android/Sdk}
 avd=${1:-$("$sdk/emulator/emulator" -list-avds | head -1)}
 out=${2:-$repo/apps/site/src/assets/screens}
-apk=$repo/apps/mobile/dist/ekatva.apk
+apk=${EKATVA_APK:-$repo/apps/mobile/dist/ekatva.apk}
 pkg=io.github.theyashsawarkar.ekatva
 port=5584
 D=$(mktemp -d /tmp/ekd.XXXX) # short: the sockets' paths must fit
@@ -103,7 +103,12 @@ nohup "$sdk/emulator/emulator" -avd "$avd" -port $port -no-window -no-audio -no-
   -read-only -no-snapshot -gpu swiftshader_indirect > "$D/emulator.log" 2>&1 &
 A wait-for-device
 until [ "$(A shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 2; done
-A install -r "$apk" >/dev/null
+# Booted isn't ready: the package manager comes up a little later (and adb can drop once).
+for try in 1 2 3 4 5 6; do
+  A wait-for-device; A shell pm path android >/dev/null 2>&1 && A install -r "$apk" >/dev/null && break
+  [ $try = 6 ] && { echo "couldn't install $apk"; exit 1; }
+  sleep 5
+done
 A shell locksettings set-pin 1111 >/dev/null
 A shell settings put system screen_off_timeout 1800000
 A shell input keyevent KEYCODE_WAKEUP
