@@ -11,6 +11,7 @@ import type { KV } from "./kv";
 import { Laptops } from "./laptops";
 import { type Beacons, LinkManager, type Opener } from "./link";
 import { EncryptedStore, type Lines } from "./logStore";
+import { type PackageHost, PhonePackages } from "./packages";
 import { type DeviceApi, phoneServices } from "./services";
 import { PhoneShareInbox, type ShareHost } from "./share";
 import { kvBox, type SecretBox, type Secrets, Vault } from "./vault";
@@ -33,6 +34,8 @@ export interface Platform {
   box?: SecretBox;
   /** Where files and links from the laptop go. */
   shareHost?: ShareHost;
+  /** Installing apps from the laptop (Android's PackageInstaller); none: the laptop is told it can't. */
+  packages?: PackageHost;
   /** Deletes the app's files (logs, undo store) when starting over. */
   wipeFiles?: () => Promise<void>;
   /** Datagrams on the beacon port (the laptop saying where it is on this network). */
@@ -146,7 +149,8 @@ export class Session {
       },
     );
     await apps.start();
-    const services = phoneServices(p.device, files, share, apps.services());
+    const packages = p.packages ? new PhonePackages(p.fs, p.kv, p.packages) : null;
+    const services = phoneServices(p.device, files, share, apps.services(), packages);
     let session: Session | null = null;
     link = new LinkManager({
       secrets,

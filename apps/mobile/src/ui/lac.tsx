@@ -130,11 +130,17 @@ export function Page({
   scroll = true,
   pad = true,
   bottom = 120,
+  onScroll,
+  over,
 }: {
   children: ReactNode;
   title?: string;
   right?: ReactNode;
   scroll?: boolean;
+  /** Told how far it's scrolled (to hide a floating button while scrolling down). */
+  onScroll?: (y: number) => void;
+  /** Floats over the page (a button above the tab bar). */
+  over?: ReactNode;
   /** Side padding (20). */
   pad?: boolean;
   /** Room under the last thing (the floating tab bar is 120). */
@@ -159,6 +165,8 @@ export function Page({
             contentContainerStyle={padding}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
+            onScroll={onScroll ? (e) => onScroll(e.nativeEvent.contentOffset.y) : undefined}
+            scrollEventThrottle={onScroll ? 64 : undefined}
           >
             {body}
           </ScrollView>
@@ -166,6 +174,7 @@ export function Page({
           <View style={[padding, { flex: 1 }]}>{body}</View>
         )}
       </KeyboardAvoidingView>
+      {over}
     </SafeAreaView>
   );
 }

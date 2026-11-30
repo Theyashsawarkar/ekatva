@@ -287,6 +287,53 @@ export function mcpServer(
   );
   tool("phone_lock", "Lock the phone's screen.", {}, async () => json(await act("lock")));
 
+  // Apps on the phone: install what you just built, follow it, read its logs.
+  tool(
+    "phone_install",
+    "Install an APK file from this laptop on the user's phone (it's sent over ekatva's encrypted link, from any network). A new app asks the user on the phone (Android's own dialog: the call waits for the answer); an update of an app ekatva installed goes in by itself. Refuses a downgrade or an APK signed by another key than the installed one, and says why. Needs the phone.install permission.",
+    { path: z.string().describe("absolute path of the .apk on this laptop") },
+    async ({ path }) => json(await api.admin.installApk.mutate({ key: null, path, from: agent })),
+  );
+  tool(
+    "phone_apps",
+    "The apps installed on the phone through ekatva: package, name, version, who sent it, when, and whether it's still there.",
+    {},
+    async () => json(await phone("packages.list")),
+  );
+  tool(
+    "phone_app_logs",
+    "The phone's log lines (logcat) of an app installed through ekatva (or ekatva itself), for debugging it: the latest lines, or only its crashes. 'complete' is false until the user grants READ_LOGS once over USB; then only some lines show, and 'hint' says how. Needs the phone.logs permission.",
+    {
+      package: z.string().describe("the app's package name, from phone_apps"),
+      lines: z.number().int().min(1).max(5000).default(500),
+      crashes: z.boolean().default(false).describe("only its crashes (the crash buffer)"),
+    },
+    async ({ package: pkg, lines, crashes }) => {
+      const got = (await phone("packages.logs", { package: pkg, lines, crashes })) as {
+        text: string;
+        complete: boolean;
+        hint: string | null;
+        lines: number;
+      };
+      return text(
+        `${got.lines} line(s) of ${pkg}${got.complete ? "" : ` (incomplete: ${got.hint})`}\n${untrusted("logcat", got.text)}`,
+      );
+    },
+  );
+  tool(
+    "phone_open_app",
+    "Open an app installed through ekatva on the phone (to try a build).",
+    { package: z.string() },
+    async ({ package: pkg }) => json(await act("packages.open", { package: pkg })),
+  );
+  tool(
+    "phone_uninstall",
+    "Uninstall an app that was installed through ekatva. The user confirms on the phone (Android's dialog); the call waits for the answer.",
+    { package: z.string() },
+    async ({ package: pkg }) =>
+      json(await act("packages.uninstall", { package: pkg, from: agent })),
+  );
+
   tool("sms_threads", "List the phone's SMS conversations (newest first).", {}, async () =>
     text(untrusted("sms", await phone("sms.threads"))),
   );

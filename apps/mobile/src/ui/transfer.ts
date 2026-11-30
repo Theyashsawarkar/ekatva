@@ -3,6 +3,7 @@ import { type FileEntry, type LaptopRouter, PIECE } from "@ekatva/protocol";
 import type { TRPCClient } from "@trpc/client";
 import { Directory, File, Paths } from "expo-file-system";
 import { b64Length, toB64 } from "../core/b64";
+import { toast } from "./lac";
 
 export const size = (n: number) =>
   n < 1024
@@ -66,13 +67,31 @@ export async function fetchFile(
 }
 
 /** Downloads a laptop file and offers it to the phone's apps (save, open, share). */
+/**
+ * Saves a laptop file on the phone: a picture in Pictures/ekatva (the gallery
+ * shows it), anything else in Download/ekatva. Says where it went. (It used
+ * to open the share sheet, which isn't saving: that's `shareFromLaptop`.)
+ */
 export async function downloadToPhone(
   client: TRPCClient<LaptopRouter>,
   e: FileEntry,
+): Promise<string> {
+  const file = await fetchFile(client, e.path, e.name);
+  const { phone } = await import("../../modules/ekatva-phone");
+  if (!phone) throw new Error("saving needs the phone app's own build");
+  const where = await phone.saveToPhone(file.uri, e.name, e.mime ?? "");
+  file.delete();
+  toast(`Saved to ${where}`);
+  return where;
+}
+
+/** A laptop file to another app on the phone, through Android's share sheet. */
+export async function shareFromLaptop(
+  client: TRPCClient<LaptopRouter>,
+  e: Pick<FileEntry, "path" | "name" | "mime">,
 ): Promise<void> {
   const file = await fetchFile(client, e.path, e.name);
-  // Loaded when first needed, not at launch.
   const Sharing = await import("expo-sharing");
   if (await Sharing.isAvailableAsync())
-    await Sharing.shareAsync(file.uri, e.mime ? { mimeType: e.mime } : {});
+    await Sharing.shareAsync(file.uri, e.mime ? { mimeType: e.mime, dialogTitle: e.name } : {});
 }

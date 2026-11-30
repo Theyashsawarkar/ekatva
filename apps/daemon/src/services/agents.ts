@@ -103,6 +103,8 @@ const FORMAT = [
 
 export class AgentsService {
   private since = new Map<string, { state: string; at: number }>();
+  /** Sessions whose folder-trust question this answers itself (you said so as you started them). */
+  private trusting = new Set<string>();
   private listeners = new Set<(s: AgentSession[]) => void>();
   private poller: ReturnType<typeof setInterval> | null = null;
   private last = "";
@@ -154,7 +156,14 @@ export class AgentsService {
       );
       if (!agent) continue;
       const capture = await this.capture(id, 60);
-      const screen = readScreen(capture);
+      const read = readScreen(capture);
+      // The folder-trust question you already answered as you started it: the laptop
+      // answers it in a moment, so the phone never flashes it. It's starting.
+      const screen =
+        this.trusting.has(id) &&
+        read.question?.options.some((o) => /\btrust\b/i.test(o.label) && /^yes\b/i.test(o.label))
+          ? { ...read, question: null, state: "working" as const, activity: "Starting" }
+          : read;
       // The Stop hook marked it waiting: it finished its turn, your move.
       const mine = agent === "claude" ? own.get(id) : undefined;
       const background = backgroundAgents(capture);
@@ -424,11 +433,44 @@ export class AgentsService {
     }
   }
 
+  /**
+   * Picks option `key` of the menu on the screen: its number, or (a menu
+   * without numbers) its cursor moved there one step at a time, each step
+   * seen on the screen, and only then Enter. Claude drops a key sent while
+   * its menu is still drawing: Down then Enter at once answered "No, exit"
+   * to "trust this folder?" (2026-11-30). Throws, having pressed nothing that
+   * answers, when the cursor won't get there.
+   */
+  private async press(id: string, key: string): Promise<void> {
+    const at = () => this.capture(id, 60).then((c) => readScreen(c).question?.cursor);
+    let cursor = await at();
+    if (cursor === undefined) {
+      await this.run(["send-keys", "-t", id, key]);
+    } else {
+      const target = Number(key) - 1;
+      for (let tries = 0; cursor !== target; tries++) {
+        if (cursor === undefined || tries >= 12)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "its menu didn't move to that answer: nothing was chosen, try again",
+          });
+        await this.run(["send-keys", "-t", id, cursor < target ? "Down" : "Up"]);
+        await new Promise((r) => setTimeout(r, Math.max(60, this.stepMs / 4)));
+        cursor = await at();
+      }
+      await this.run(["send-keys", "-t", id, "Enter"]);
+    }
+    await this.run(["set", "-p", "-t", id, "-u", "@claude_wait"]).catch(() => undefined);
+  }
+
+  /** The screen with its colours (to tell Claude's dim suggestion from typed words). */
+  private coloured(id: string): Promise<string> {
+    return this.run(["capture-pane", "-p", "-e", "-J", "-t", id, "-S", "-60"]).catch(() => "");
+  }
+
   /** Throws when typing now would land in something else: a question, or words left on the laptop. */
   private async free(id: string): Promise<void> {
-    const screen = await this.run(["capture-pane", "-p", "-e", "-J", "-t", id, "-S", "-60"]).catch(
-      () => "",
-    );
+    const screen = await this.coloured(id);
     if (readScreen(plain(screen)).question)
       throw new TRPCError({
         code: "CONFLICT",
@@ -483,15 +525,7 @@ export class AgentsService {
     }
     const chosen = s.question.options.find((o) => o.key === option);
     if (!chosen) throw new TRPCError({ code: "BAD_REQUEST", message: "not one of the options" });
-    // A menu without numbers: move its cursor to the option, then Enter.
-    const cursor = readScreen(await this.capture(id, 60)).question?.cursor;
-    if (cursor !== undefined) {
-      const moves = Number(chosen.key) - 1 - cursor;
-      for (let i = 0; i < Math.abs(moves); i++)
-        await this.run(["send-keys", "-t", id, moves > 0 ? "Down" : "Up"]);
-      await this.run(["send-keys", "-t", id, "Enter"]);
-    } else await this.run(["send-keys", "-t", id, chosen.key]);
-    await this.run(["set", "-p", "-t", id, "-u", "@claude_wait"]).catch(() => undefined);
+    await this.press(id, chosen.key);
     void this.refresh().catch(() => undefined);
     return {
       value: null,
@@ -532,6 +566,7 @@ export class AgentsService {
     project: string,
     prompt: string | null,
     agent: "claude" | "codex",
+    opts: { name?: string | null; trust?: boolean } = {},
   ): Promise<Done<AgentSession>> {
     const dir = expand(project);
     const known = (await this.projects()).some((p) => expand(p.path) === dir);
@@ -544,21 +579,45 @@ export class AgentsService {
     const taken = new Set(
       (await this.run(["list-sessions", "-F", "#{session_name}"]).catch(() => "")).split("\n"),
     );
+    // Your name for it, else the folder's: tmux allows no "." or ":" in a name.
     const base =
-      basename(dir)
+      (opts.name?.trim() || basename(dir))
         .replace(/[^\w-]+/g, "_")
+        .replace(/^_+|_+$/g, "")
         .slice(0, 30) || "agent";
     let name = base;
     for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
-    // A shell first, so the session stays when the agent exits.
-    await this.run(["new-session", "-d", "-s", name, "-c", dir]);
+    // A shell first, so the session stays when the agent exits. Without oh-my-zsh's
+    // update check: its "update? [Y/n]" ate the agent's first letter ("laude") and
+    // its notice showed up in the conversation. The screen is cleared first, so the
+    // agent starts on a clean screen.
+    await this.run([
+      "new-session",
+      "-d",
+      "-s",
+      name,
+      "-c",
+      dir,
+      "-e",
+      "DISABLE_AUTO_UPDATE=true",
+      "-e",
+      "DISABLE_UPDATE_PROMPT=true",
+    ]);
     const pane = (await this.run(["display", "-p", "-t", name, "#{pane_id}"])).trim();
-    await this.run(["send-keys", "-t", pane, "-l", "--", agent]);
+    await this.run(["send-keys", "-t", pane, "-l", "--", `clear && ${agent}`]);
     await this.run(["send-keys", "-t", pane, "Enter"]);
     // The first prompt goes in once its input box is there, in the background:
-    // it may ask something first (whether to trust the folder), which you
-    // answer on the phone. Never type before: an Enter would answer that.
-    if (prompt) void this.deliver(pane, prompt);
+    // it may ask something first (whether to trust the folder). That one is
+    // answered Yes when you said you trust it as you started it; anything else
+    // you answer on the phone. Never type before: an Enter would answer that.
+    if (opts.trust) this.trusting.add(pane);
+    // Your own name for it (not the folder's): Claude's /rename, before the first prompt,
+    // so its own title of the conversation never replaces it.
+    const pin = agent === "claude" && opts.name?.trim() ? opts.name.trim().slice(0, 60) : null;
+    if (prompt || opts.trust || pin)
+      void this.deliver(pane, prompt, opts.trust === true, pin).finally(() =>
+        this.trusting.delete(pane),
+      );
     const s = (await this.list()).find((x) => x.id === pane) ?? {
       id: pane,
       session: name,
@@ -582,9 +641,16 @@ export class AgentsService {
    * it starts and while it asks something, gives up after `limitMs` or if
    * the agent quit (the pane is a shell again).
    */
-  private async deliver(pane: string, prompt: string, limitMs = 10 * 60_000): Promise<boolean> {
+  private async deliver(
+    pane: string,
+    prompt: string | null,
+    trust = false,
+    name: string | null = null,
+    limitMs = 10 * 60_000,
+  ): Promise<boolean> {
     const until = this.now() + limitMs;
     let seen = false;
+    let trusted = false;
     while (this.now() < until) {
       await new Promise((r) => setTimeout(r, this.stepMs));
       const cmd = await this.run(["display", "-p", "-t", pane, "#{pane_current_command}"]).catch(
@@ -595,7 +661,32 @@ export class AgentsService {
       if (agent) seen = true;
       else if (seen) return false; // it started and quit (said No): nothing to type into
       const screen = await this.capture(pane, 40);
-      if (agent && readyForInput(screen) && !readScreen(screen).question) {
+      const q = agent ? readScreen(screen).question : null;
+      // "Do you trust this folder?": answered once, Yes, only when you said so.
+      const yes = q?.options.find((o) => /\btrust\b/i.test(o.label) && /^yes\b/i.test(o.label));
+      if (trust && !trusted && q && yes) {
+        trusted = true;
+        // Straight to the screen: the list hides this question from the phone. If
+        // the menu won't take it, nothing is chosen and the phone gets the question.
+        const ok = await this.press(pane, yes.key).then(
+          () => true,
+          () => false,
+        );
+        if (!ok) this.trusting.delete(pane);
+        continue;
+      }
+      // Its input box, empty but for its own dim suggestion ("❯ Try …").
+      if (agent && readyForInput(screen) && !q && !draftOf(await this.coloured(pane))) {
+        this.trusting.delete(pane);
+        if (name) {
+          await this.paste(pane, `/rename ${name}`);
+          await new Promise((r) => setTimeout(r, this.stepMs));
+          await this.run(["send-keys", "-t", pane, "Enter"]);
+          name = null;
+          // Its box empty again before the prompt goes in.
+          continue;
+        }
+        if (!prompt) return true;
         await this.paste(pane, prompt);
         await this.run(["send-keys", "-t", pane, "Enter"]);
         void this.refresh().catch(() => undefined);

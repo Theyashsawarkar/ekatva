@@ -106,17 +106,30 @@ describe("starting a session that asks first", () => {
   // numbers, answered with the arrow keys), then shows its input box. It's
   // a copy of bash named "claude" (so tmux sees "claude"), running this as
   // its rc file.
+  // A pretend Claude: its trust menu redraws its cursor as it moves, and (like the
+  // real one, 2026-11-30) drops a key that comes while it's still drawing.
   const TRUSTING = `
-printf ' Accessing workspace:\\n\\n Quick safety check: Is this a project you trust?\\n\\n'
-printf ' ❯ No, exit\\n   Yes, I trust this folder\\n\\n Enter to confirm · Esc to cancel\\n'
+draw() {
+  printf '\\e[H\\e[2J Accessing workspace:\\n\\n Quick safety check: Is this a project you trust?\\n\\n'
+  if [[ $pos == 0 ]]; then printf ' ❯ No, exit\\n   Yes, I trust this folder\\n'
+  else printf '   No, exit\\n ❯ Yes, I trust this folder\\n'; fi
+  printf '\\n Enter to confirm · Esc to cancel\\n'
+}
 pos=0
+draw
+sleep 0.3
+while IFS= read -rsn1 -t 0.01 k; do :; done
 while IFS= read -rsn1 k; do
-  if [[ $k == $'\\e' ]]; then read -rsn2 r; [[ $r == '[B' ]] && pos=1; [[ $r == '[A' ]] && pos=0
+  if [[ $k == $'\\e' ]]; then read -rsn2 r; [[ $r == '[B' ]] && pos=1; [[ $r == '[A' ]] && pos=0; draw
   elif [[ -z $k ]]; then break; fi
 done
 [[ $pos == 0 ]] && { echo 'did not start: not trusted'; exit 0; }
-printf '────────────────────────────────────────\\n❯ \\n────────────────────────────────────────\\n'
-IFS= read -r line
+printf '────────────────────────────────────────\\n❯ \\e[2mTry "fix typecheck errors"\\e[0m\\n────────────────────────────────────────\\n'
+while IFS= read -r line; do
+  if [[ $line == "/rename "* ]]; then printf '● renamed to: %s\\n' "\${line#/rename }"
+    printf '────────────────────────────────────────\\n❯ \\n────────────────────────────────────────\\n'
+  else break; fi
+done
 printf '● got prompt: %s\\n' "$line"
 sleep 60
 exit 0
@@ -156,11 +169,32 @@ exit 0
       "No, exit",
       "Yes, I trust this folder",
     ]);
+    // A clean screen: the command that started it was cleared away.
+    expect(await screenOf(s.id)).not.toContain("clear &&");
     // Asking: nothing typed (an Enter would have answered "No, exit").
     await new Promise((r) => setTimeout(r, 400));
     expect(await screenOf(s.id)).not.toContain("hello there");
     await svc.answer(s.id, "2", s.question!.hash);
     await wait(async () => (await screenOf(s.id)).includes("● got prompt: hello there"));
+    expect(await screenOf(s.id)).toContain("● got prompt: hello there");
+  });
+
+  it("trusting the folder as you start it answers that question for you, under your name for it", async () => {
+    const s = (
+      await svc.start(join(dir, "proj"), "hello there", "claude", { name: "my fix", trust: true })
+    ).value;
+    expect(s.session).toBe("my_fix");
+    // The phone never sees the question the laptop answers for you.
+    let asked = false;
+    await wait(async () => {
+      if ((await svc.list()).find((x) => x.id === s.id)?.question) asked = true;
+      return (await screenOf(s.id)).includes("● got prompt: hello there");
+    });
+    expect(asked).toBe(false);
+    // Your own name went to Claude first (its /rename), the prompt after it.
+    const screen = await screenOf(s.id);
+    expect(screen).toContain("● renamed to: my fix");
+    expect(screen.indexOf("renamed to")).toBeLessThan(screen.indexOf("got prompt"));
     expect(await screenOf(s.id)).toContain("● got prompt: hello there");
   });
 

@@ -107,6 +107,35 @@ describe("media", () => {
     expect(got.brightness).toBe(60);
   });
 
+  it("keeps the player used last in front when nothing plays (playerctld's order)", async () => {
+    // Both paused: playerctl lists them as playerctld last saw them used.
+    f.players.drishya!.status = "Paused";
+    const order = (ids: string[]) => {
+      const all = f.players;
+      f.players = Object.fromEntries(ids.map((id) => [id, all[id]!]));
+    };
+    order(["nada", "drishya"]);
+    expect((await m.get()).players.map((p) => p.id)).toEqual(["nada", "drishya"]);
+    // A video started in the browser comes first; paused, it stays first.
+    f.players.chromium = {
+      status: "Playing",
+      title: "A talk",
+      artist: "",
+      art: "",
+      length: 60_000,
+      position: 0,
+    };
+    order(["chromium", "nada", "drishya"]);
+    expect((await m.get()).players[0]?.id).toBe("chromium");
+    f.players.chromium.status = "Paused";
+    expect((await m.get()).players[0]?.id).toBe("chromium");
+    // Something playing always comes first, whatever the order.
+    f.players.drishya!.status = "Playing";
+    expect((await m.get()).players[0]?.id).toBe("drishya");
+    // playerctld is asked to run (D-Bus starts it), once a minute at most.
+    expect(f.calls.filter((c) => c.includes("StartServiceByName")).length).toBe(1);
+  });
+
   it("scales covers for the phone, local or remote, and falls back to the original", async () => {
     const scaled: string[] = [];
     const h: MediaHost = {

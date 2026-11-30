@@ -275,13 +275,42 @@ export class MediaService {
   private first: Media | null = null;
   private checking: Promise<void> | null = null;
   private recheck = false;
+  /** When playerctld was last asked to run (it keeps the players in the order they were used). */
+  private recencyAt = -Infinity;
 
   constructor(
     private readonly host: MediaHost = realMediaHost,
     private readonly everyMs = 1500,
   ) {}
 
+  /**
+   * playerctld (part of playerctl, started by D-Bus on demand) follows which
+   * player was used last, and `playerctl -l` lists them in that order while
+   * it runs: so a song you paused stays in front of a player paused earlier,
+   * and a video you start in the browser comes first. Event-driven, ~6 MB.
+   * Asked at most once a minute (it may have been stopped since).
+   */
+  private async keepRecency(): Promise<void> {
+    const now = this.host.now();
+    if (now - this.recencyAt < 60_000) return;
+    this.recencyAt = now;
+    await this.host
+      .run("busctl", [
+        "--user",
+        "call",
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "StartServiceByName",
+        "su",
+        "org.mpris.MediaPlayer2.playerctld",
+        "0",
+      ])
+      .catch(() => undefined);
+  }
+
   private async players(): Promise<Player[]> {
+    await this.keepRecency();
     const ids = await this.host.run("playerctl", ["-l"]);
     if (ids.code !== 0) return [];
     const out: Player[] = [];
@@ -313,8 +342,10 @@ export class MediaService {
           : {}),
       });
     }
-    // The playing one first; otherwise playerctl's order.
-    return out.sort((a, b) => Number(b.status === "Playing") - Number(a.status === "Playing"));
+    // Playing first, then paused, then stopped; within each, playerctl's
+    // order: the one used last first, while playerctld runs (the sort is stable).
+    const rank = (p: Player) => (p.status === "Playing" ? 0 : p.status === "Paused" ? 1 : 2);
+    return out.sort((a, b) => rank(a) - rank(b));
   }
 
   /** A cover's id: a short hash of where it lives; the bytes are fetched apart (art()). */

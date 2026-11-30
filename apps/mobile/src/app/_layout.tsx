@@ -7,6 +7,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { phone } from "../../modules/ekatva-phone";
 import { AppRequests } from "../ui/app-requests";
+import { AskSheets } from "../ui/ask-sheet";
 import { ErrorBoundary } from "../ui/error-boundary";
 import { Toaster } from "../ui/lac";
 import { RingBanner } from "../ui/ring-banner";
@@ -50,6 +51,7 @@ export default function Root() {
             <StatusBar style={mode === "light" ? "dark" : "light"} />
             <Routes />
             <AppRequests />
+            <AskSheets />
             <RingBanner />
             <Toaster />
           </AppProvider>
@@ -96,6 +98,7 @@ function Routes() {
           <Stack.Screen name="file" options={{ animation: "slide_from_right" }} />
           <Stack.Screen name="root/[id]" options={sheet} />
           <Stack.Screen name="laptop-unlock" options={sheet} />
+          <Stack.Screen name="accounts" options={sheet} />
           <Stack.Screen name="trackpad" options={{ animation: "slide_from_right" }} />
           <Stack.Screen name="root-history" options={sheet} />
           <Stack.Screen name="notifications" options={{ animation: "slide_from_right" }} />

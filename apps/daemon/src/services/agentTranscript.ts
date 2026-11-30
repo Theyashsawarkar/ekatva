@@ -33,7 +33,8 @@ export interface Transcript {
   status: string | null;
 }
 
-const RULE = /^\s*[─━═]{10,}\s*$/;
+/** A rule line, maybe with the session's name at its end ("──── my fix ─"). */
+const RULE = /^\s*[─━═]{10,}(?:\s\S.*?\s[─━═]{1,3})?\s*$/;
 const STATUS = /^[✻✽✶✳✢·*]\s+(\S.*)$/;
 /** A folded group of tool calls, as Claude Code shows them. */
 const FOLDED_VERB =

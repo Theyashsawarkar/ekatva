@@ -53,6 +53,19 @@ export function prepend(feed: Feed, page: AgentPage): Feed {
 export const hasOlder = (feed: Feed | null) => (feed?.items[0]?.n ?? 0) > 0;
 
 /** The rows, newest first (the list is drawn from the bottom). */
+/**
+ * The conversation only: your messages and the agent's replies (no steps, no
+ * notes). Not "/rename …" either: the title says the name (a session named as
+ * you start it begins with one, before your first message).
+ */
+export function talkOnly(rs: Row[]): Row[] {
+  return rs.filter(
+    (r) =>
+      r.kind === "item" &&
+      (r.item.kind === "says" || (r.item.kind === "you" && !/^\/rename\b/.test(r.item.text))),
+  );
+}
+
 export function rows(items: AgentItem[]): Row[] {
   const out: Row[] = [];
   for (const item of items) {

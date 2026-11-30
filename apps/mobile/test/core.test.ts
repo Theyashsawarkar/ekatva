@@ -327,7 +327,7 @@ describe("phone and laptop, end to end", () => {
     win.write(`${JSON.stringify({ t: "done", status: "completed" })}\n`);
     win.end();
     const log = await local.admin.log.list.query({ host: "self" });
-    expect(log.at(-1)?.summary).toBe("Approved 1 of 1 root command for claude");
+    expect(log.at(-1)?.summary).toBe("Approved 1 of 1 command for claude");
     expect(JSON.stringify(log)).not.toContain("s3cret-pass");
   });
 

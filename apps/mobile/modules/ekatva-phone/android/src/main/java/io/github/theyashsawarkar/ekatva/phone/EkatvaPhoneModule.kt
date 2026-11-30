@@ -302,6 +302,51 @@ class EkatvaPhoneModule : Module() {
       }
     }
 
+    // PDFs read in the app (Pdf.kt): its pages, then each drawn to a PNG at the width asked.
+    AsyncFunction("pdfInfo") { uri: String -> Pdf.info(uri) }
+    AsyncFunction("pdfPage") { uri: String, index: Int, width: Int -> Pdf.page(context, uri, index, width) }
+    Function("pdfClose") { Pdf.close() }
+
+    // "Download to the phone" (Saver.kt): Pictures/ekatva or Download/ekatva, no permission needed.
+    AsyncFunction("saveToPhone") { uri: String, name: String, mime: String -> Saver.save(context, uri, name, mime) }
+
+    // Apps from the laptop (Installer.kt): read an APK, install, uninstall, open, its logs.
+    AsyncFunction("apkInfo") { path: String -> Installer.apkInfo(context, path) }
+    Function("appInstalled") { pkg: String -> Installer.installed(context, pkg) }
+    AsyncFunction("installApk") { path: String, label: String, promise: Promise ->
+      Installer.useActivity { appContext.currentActivity }
+      Installer.install(context, path, label) { promise.resolve(it) }
+    }
+    AsyncFunction("uninstallApp") { pkg: String, label: String, promise: Promise ->
+      Installer.useActivity { appContext.currentActivity }
+      Installer.uninstall(context, pkg, label) { promise.resolve(it) }
+    }
+    AsyncFunction("openApp") { pkg: String -> Installer.open(context, pkg) }
+    AsyncFunction("appLogs") { pkg: String, lines: Int, crashes: Boolean -> Installer.logs(context, pkg, lines, crashes) }
+    Function("packageName") { context.packageName }
+
+    // Handing a file to one of our apps ("Add to Vāgdevī"): opened with it, read-only.
+    Function("installed") { pkg: String ->
+      try {
+        context.packageManager.getPackageInfo(pkg, 0)
+        true
+      } catch (_: Exception) {
+        false
+      }
+    }
+    AsyncFunction("openIn") { uri: String, mime: String, pkg: String ->
+      val file = java.io.File(android.net.Uri.parse(uri).path ?: uri)
+      val shared = androidx.core.content.FileProvider.getUriForFile(
+        context, "${context.packageName}.FileSystemFileProvider", file,
+      )
+      val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+        setDataAndType(shared, mime)
+        setPackage(pkg)
+        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      context.startActivity(intent)
+    }
+
     // Light and dark (Appearance.kt): switching needs a permission granted once over USB.
     Function("appearance") {
       val ok = Appearance.canSet(context)

@@ -61,6 +61,13 @@ describe("a menu without numbers (trusting a folder)", () => {
   it("isn't mistaken for the input box, and the input box is", () => {
     expect(readyForInput(screen("trust"))).toBe(false);
     expect(readyForInput(screen("done"))).toBe(true);
+    // Claude's own dim suggestion in an empty box ("❯ Try …"): still ready (2026-11-30, the
+    // first prompt of a new session waited ten minutes on it and was never typed).
+    expect(readyForInput(screen("suggestion"))).toBe(true);
+    expect(readScreen(screen("suggestion")).question).toBeNull();
+    // A named session: Claude puts its name in the rule above the box.
+    const named = "─".repeat(60) + " my fix ─\n❯ \n" + "─".repeat(70) + "\n";
+    expect(readyForInput(named)).toBe(true);
   });
 
   it("a cursor menu without 'Enter to confirm' under it isn't a question", () => {

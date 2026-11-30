@@ -9,7 +9,7 @@ import { Btn, Field, H2, Item, Page, Panel, Txt, toast } from "../../ui/lac";
 import { pickDocuments } from "../../ui/pick";
 import { useApp, useLaptop, useLink, usePoll } from "../../ui/state";
 import { font, k } from "../../ui/theme";
-import { downloadToPhone, eachPiece, size } from "../../ui/transfer";
+import { downloadToPhone, eachPiece, shareFromLaptop, size } from "../../ui/transfer";
 
 /** A file's short type, as its recent card shows it (".ts"). */
 const extOf = (e: FileEntry) =>
@@ -147,8 +147,12 @@ export default function Files() {
       ...(e.kind === "file"
         ? [
             {
-              text: "Download",
+              text: "Download to the phone",
               onPress: () => void run(`Downloading ${e.name}`, () => downloadToPhone(client!, e)),
+            },
+            {
+              text: "Share…",
+              onPress: () => void run(`Getting ${e.name}`, () => shareFromLaptop(client!, e)),
             },
           ]
         : []),

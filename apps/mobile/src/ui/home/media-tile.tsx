@@ -1,25 +1,25 @@
 /**
- * What's playing on the laptop, as a record: the title, a vinyl peeking in
- * from the corner with the cover as its label, turning while it plays, its
- * rim the progress, and play/pause.
+ * What's playing on the laptop (2026-11-30, option A of
+ * ~/Documents/mockups/ekatva-media-tile.html): the cover, the title and the
+ * artist, a scrub bar the width of the tile, and 10 s back · play/pause · 10 s on.
  *
  * Two gestures:
- *  - swipe the tile: left for the next song, right for the previous one.
- *    The whole tile follows your finger with the song you're going to
- *    already sliding in beside it (nāda tells which, through MPD); let go
- *    past a fifth of the way and it settles there.
- *  - hold the record, then turn it: forward or back to seek, one turn = 30
- *    seconds. Holding (about a third of a second) is what grabs it: a buzz,
- *    the record lifts, and the time shows while you turn. A plain slide over
- *    the record is a swipe like anywhere else on the tile. (Without a hold
- *    the turn never starts; with one, the swipe gives way.)
+ *  - drag the bar to seek. It grows under your finger, a handle and the time
+ *    you'll land on appear over it, and a light tick marks every 10 seconds.
+ *    The song keeps playing (nothing pauses and resumes, so nothing flips);
+ *    the laptop is told once, when you let go.
+ *  - swipe the tile: left for the next song, right for the previous one. The
+ *    tile follows your finger with the song you're going to already beside
+ *    it (nāda tells which, through MPD).
  *
- * Cheap while it plays: the rim's progress runs on the UI thread (two
- * clipped half-rings turned by Reanimated, from the laptop's last reading to
- * the end of the song), so nothing re-renders every second and no SVG is
- * redrawn; the record stops turning when Home isn't in front.
+ * No flicker: while you drag, and after you let go until the laptop reports
+ * a position within 1.5 s of where you dropped it (or 2.5 s pass), the phone
+ * keeps its own position and ignores older readings. Positions are timed from
+ * when a reading reaches the phone, never by the laptop's clock (they may
+ * differ by seconds). The bar and both times run on the UI thread from the
+ * last reading to the end of the song: nothing re-renders while it plays.
  */
-import type { Media, MediaAction, Player } from "@ekatva/protocol";
+import type { Media, MediaAction } from "@ekatva/protocol";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -33,8 +33,6 @@ import Reanimated, {
   useAnimatedProps,
   useAnimatedStyle,
   useSharedValue,
-  withRepeat,
-  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { Icon } from "../icon";
@@ -45,25 +43,32 @@ import { useArt } from "./art-cache";
 import { useMotion } from "./motion";
 import { Tile } from "./parts";
 
-const REC = 160; // the record
-const ARC = 172; // its progress rim
-const RING = 2.5; // the rim's width
-const TURN_MS = 30_000; // one full turn of the record
-const HOLD_MS = 320; // how long a hold grabs the record
+const COVER = 56;
+const BAR = 30; // the bar's touch height
+const TRACK = 3; // the track, at rest
+const GROW = 7 / 3; // …and while held
+const KNOB = 18;
+const TICK_MS = 10_000;
+/** After a seek: the phone's own position until the laptop's is this close… */
+const NEAR_MS = 1500;
+/** …or this long has passed. */
+const HOLD_MS = 2500;
 const AnimatedInput = Reanimated.createAnimatedComponent(TextInput);
 const NO_COVER = ["#cdb38a", "#8a6a50", "#3a2e45", "#6b4a3a"] as const;
-
-/** Where a playing track is now, moving on from when it was read. */
-function positionOf(p: Player, now: number): number | null {
-  if (p.position === null) return null;
-  const at = p.status === "Playing" ? p.position + (now - p.at) : p.position;
-  return p.length ? Math.min(at, p.length) : at;
-}
 
 interface Song {
   title: string;
   artist: string;
   art: string | null;
+}
+
+/** "1:34", on the UI thread. A worklet of its own: written inside another, the compiler hoists it out as plain JS, and that crashes on the UI thread. */
+function clockW(ms: number): string {
+  "worklet";
+  const t = Math.max(0, Math.round(Math.abs(ms) / 1000));
+  const m = Math.floor(t / 60);
+  const sec = t % 60;
+  return `${m}:${sec < 10 ? "0" : ""}${sec}`;
 }
 
 export function MediaTile({
@@ -77,39 +82,129 @@ export function MediaTile({
   onSeek: (player: string, position: number) => void;
 }) {
   const player = media?.players[0] ?? null;
-  // The cover: fetched once per song by id, then kept.
   const { session } = useApp();
   const link = useLink();
+  // The cover: fetched once per song by id, then kept.
   const art = useArt(player?.artId, link.status === "online" ? session?.link.client : null);
   const playing = player?.status === "Playing";
   const motion = useMotion();
-  /** Where the song is right now (read when needed, never on a timer). */
-  const posNow = () => (player ? positionOf(player, Date.now()) : null);
-  const seekable = !!player && player.position !== null;
+  const len = player?.length ?? 0;
+  const seekable = !!player && player.position !== null && len > 0;
 
-  // The rim: from the laptop's last reading, running to the end of the song on the UI thread.
-  const progress = useSharedValue(0);
-  const seeking = useRef(false);
+  /* ---------- the position, on the UI thread ---------- */
+  const pos = useSharedValue(0); // ms, running to the end while it plays
+  const lenSV = useSharedValue(0);
+  const target = useSharedValue(0); // where the finger is
+  const held = useSharedValue(0); // 0 → 1 while the bar is held (animated)
+  const dragging = useSharedValue(false);
+  const tickSV = useSharedValue(0);
+  const barW = useSharedValue(0);
+  /** After a seek: where it was dropped, and until when the phone's position wins. */
+  const hold = useRef<{ to: number; until: number } | null>(null);
+  const scrubbing = useRef(false);
+
+  const run = (from: number) => {
+    cancelAnimation(pos);
+    pos.set(Math.max(0, Math.min(len || from, from)));
+    if (playing && motion && len > from)
+      pos.set(withTiming(len, { duration: len - from, easing: REasing.linear }));
+  };
+
+  // Each reading from the laptop, timed from when it arrived here.
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-synced on each new reading
   useEffect(() => {
-    if (seeking.current) return;
-    const len = player?.length ?? 0;
-    const at = posNow();
-    if (!len || at == null) {
-      cancelAnimation(progress);
-      progress.set(0);
+    lenSV.set(len);
+    if (scrubbing.current) return;
+    if (!player || player.position === null || !len) {
+      cancelAnimation(pos);
+      pos.set(0);
       return;
     }
-    progress.set(Math.max(0, Math.min(1, at / len)));
-    if (playing && motion)
-      progress.set(
-        withTiming(1, {
-          duration: Math.max(0, len - at),
-          easing: REasing.linear,
-        }),
-      );
-  }, [player?.id, player?.position, player?.at, player?.length, playing, motion]);
+    const h = hold.current;
+    if (h) {
+      const near = Math.abs(player.position - h.to) < NEAR_MS;
+      if (!near && Date.now() < h.until) {
+        run(h.to + (playing ? Date.now() - (h.until - HOLD_MS) : 0));
+        return;
+      }
+      hold.current = null;
+    }
+    run(player.position);
+  }, [player?.id, player?.position, player?.at, len, playing, motion]);
 
+  const onGrab = () => {
+    scrubbing.current = true;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+  };
+  const onTick = (start: boolean) =>
+    void (
+      start ? Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium) : Haptics.selectionAsync()
+    ).catch(() => undefined);
+  const onDrop = (to: number) => {
+    scrubbing.current = false;
+    if (!player) return;
+    const at = Math.round(to);
+    hold.current = { to: at, until: Date.now() + HOLD_MS };
+    run(at);
+    onSeek(player.id, at);
+  };
+  /** The side buttons: 10 seconds back or on (the swipe changes the song). */
+  const jump = (by: number) => {
+    if (!seekable) return;
+    void Haptics.selectionAsync().catch(() => undefined);
+    onDrop(Math.max(0, Math.min(len - 1000, pos.get() + by)));
+  };
+  const onCancel = () => {
+    scrubbing.current = false;
+    const h = hold.current;
+    run(h ? h.to : (player?.position ?? 0));
+  };
+
+  const scrub = usePanGesture({
+    enabled: seekable,
+    minDistance: 0,
+    shouldCancelWhenOutside: false,
+    failOffsetY: [-16, 16],
+    onBegin: (e) => {
+      "worklet";
+      held.set(withTiming(1, { duration: 140 }));
+      const w = barW.get();
+      if (w > 0) target.set(Math.max(0, Math.min(1, e.x / w)) * lenSV.get());
+    },
+    onActivate: (e) => {
+      "worklet";
+      dragging.set(true);
+      cancelAnimation(pos);
+      const w = barW.get();
+      if (w > 0) target.set(Math.max(0, Math.min(1, e.x / w)) * lenSV.get());
+      pos.set(target.get());
+      tickSV.set(Math.floor(target.get() / TICK_MS));
+      runOnJS(onGrab)();
+    },
+    onUpdate: (e) => {
+      "worklet";
+      const w = barW.get();
+      if (w <= 0) return;
+      const t = Math.max(0, Math.min(1, e.x / w)) * lenSV.get();
+      target.set(t);
+      pos.set(t);
+      const step = Math.floor(t / TICK_MS);
+      if (step !== tickSV.get()) {
+        tickSV.set(step);
+        runOnJS(onTick)(step === 0);
+      }
+    },
+    onFinalize: (e) => {
+      "worklet";
+      held.set(withTiming(0, { duration: 220 }));
+      if (!dragging.get()) return;
+      dragging.set(false);
+      if (e.canceled) runOnJS(onCancel)();
+      else runOnJS(onDrop)(target.get());
+    },
+  });
+
+  /* ---------- the song shown, and its neighbours for the swipe ---------- */
   // After a swipe the new song shows at once, until the laptop says what's playing.
   const [shown, setShown] = useState<Song | null>(null);
   const title = player ? player.title || player.name : "";
@@ -149,6 +244,7 @@ export function MediaTile({
   const change = (toNext: boolean) => {
     if (!player || !w) return;
     const song = toNext ? next : prev;
+    void Haptics.selectionAsync().catch(() => undefined);
     settle(toNext ? -w : w, () => {
       onAction(player.id, toNext ? "next" : "previous");
       setShown(song.title === "Next song" || song.title === "Previous song" ? null : song);
@@ -158,7 +254,7 @@ export function MediaTile({
   const swipe = usePanGesture({
     runOnJS: true,
     enabled: !!player && w > 0,
-    activeOffsetX: [-10, 10],
+    activeOffsetX: [-12, 12],
     failOffsetY: [-14, 14],
     onUpdate: (e) => {
       // Past the end of the queue it stretches instead.
@@ -176,128 +272,10 @@ export function MediaTile({
   });
   useEffect(() => x.setValue(-w), [w, x]);
 
-  /* ---------- the record: turning by itself, and by hand to seek ----------
-   * Everything here runs on the UI thread (Reanimated): the turn, the
-   * rotation, the rim and the label. Nothing re-renders while you turn, so
-   * the record and its cover stay perfectly smooth. */
-  const spinDeg = useSharedValue(0); // turning by itself
-  const baseDeg = useSharedValue(0); // where your hand left it
-  const handDeg = useSharedValue(0); // the turn in progress
-  const held = useSharedValue(0); // 1 while grabbed
-  const lastA = useSharedValue(0);
-  const grabPos = useSharedValue(0);
-  const lenSV = useSharedValue(0);
-  const tickSV = useSharedValue(0);
-  const [grabbed, setGrabbed] = useState(false);
-  useEffect(() => {
-    lenSV.set(player?.length ?? 0);
-  }, [player?.length, lenSV]);
-  // Turns while it plays, from wherever it stopped (never back to 0: that jumped).
-  useEffect(() => {
-    if (!playing || grabbed || !motion) {
-      cancelAnimation(spinDeg);
-      return;
-    }
-    const from = spinDeg.get() % 360;
-    spinDeg.set(from);
-    spinDeg.set(withRepeat(withTiming(from + 360, { duration: 6000, easing: REasing.linear }), -1));
-    return () => cancelAnimation(spinDeg);
-  }, [playing, grabbed, motion, spinDeg]);
-
-  // The JS side of a turn: haptics, pausing, seeking, resuming (a few calls per turn, never per frame).
-  const wasPlaying = useRef(false);
-  const onGrab = () => {
-    const at = posNow() ?? 0;
-    grabPos.set(at);
-    wasPlaying.current = playing;
-    seeking.current = true;
-    setGrabbed(true);
-    if (player && playing) onAction(player.id, "pause");
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
-  };
-  const onTick = () => void Haptics.selectionAsync().catch(() => undefined);
-  const onRelease = (by: number) => {
-    seeking.current = false;
-    setGrabbed(false);
-    if (!player) return;
-    const g = grabPos.get();
-    const to = Math.max(0, player.length ? Math.min(player.length, g + by) : g + by);
-    if (Math.abs(by) > 500) onSeek(player.id, Math.round(to));
-    // Play on from there, a moment after the seek.
-    if (wasPlaying.current) setTimeout(() => onAction(player.id, "play"), 180);
-  };
-
-  const turn = usePanGesture({
-    enabled: seekable,
-    // Grabbed only after a hold; until then a slide is the tile's swipe.
-    activateAfterLongPress: HOLD_MS,
-    onActivate: (e) => {
-      "worklet";
-      lastA.set((Math.atan2(e.y - REC / 2, e.x - REC / 2) * 180) / Math.PI);
-      handDeg.set(0);
-      tickSV.set(0);
-      cancelAnimation(spinDeg);
-      cancelAnimation(progress);
-      held.set(withSpring(1, { damping: 14 }));
-      runOnJS(onGrab)();
-    },
-    onUpdate: (e) => {
-      "worklet";
-      const a = (Math.atan2(e.y - REC / 2, e.x - REC / 2) * 180) / Math.PI;
-      let d = a - lastA.get();
-      if (d > 180) d -= 360;
-      if (d < -180) d += 360;
-      lastA.set(a);
-      handDeg.set(handDeg.get() + d);
-      const by = (handDeg.get() / 360) * TURN_MS;
-      // The rim shows where you'll land.
-      if (lenSV.get() > 0)
-        progress.set(Math.max(0, Math.min(1, (grabPos.get() + by) / lenSV.get())));
-      // A light tick every 5 seconds turned, like a detent.
-      const step = Math.trunc(by / 5000);
-      if (step !== tickSV.get()) {
-        tickSV.set(step);
-        runOnJS(onTick)();
-      }
-    },
-    onDeactivate: () => {
-      "worklet";
-      const by = Math.round((handDeg.get() / 360) * TURN_MS);
-      // Keep the angle in the same frame, so letting go never snaps.
-      baseDeg.set((baseDeg.get() + handDeg.get()) % 360);
-      handDeg.set(0);
-      held.set(withSpring(0, { damping: 16 }));
-      runOnJS(onRelease)(by);
-    },
-  });
-  const recordStyle = useAnimatedStyle(() => ({
-    transform: [
-      { scale: 1 + 0.06 * held.get() },
-      { rotate: `${spinDeg.get() + baseDeg.get() + handDeg.get()}deg` },
-    ],
-  }));
-
-  // The label while you turn: "+0:12 · 1:34", drawn on the UI thread.
-  const labelProps = useAnimatedProps(() => {
-    const by = Math.round((handDeg.get() / 360) * TURN_MS);
-    const len = lenSV.get();
-    const to = Math.max(0, len > 0 ? Math.min(len, grabPos.get() + by) : grabPos.get() + by);
-    const fmt = (ms: number) => {
-      const t = Math.max(0, Math.round(Math.abs(ms) / 1000));
-      const m = Math.floor(t / 60);
-      const sec = t % 60;
-      return `${m}:${sec < 10 ? "0" : ""}${sec}`;
-    };
-    const text =
-      Math.abs(by) < 500 ? "Turn to seek" : `${by > 0 ? "+" : "−"}${fmt(by)}  ·  ${fmt(to)}`;
-    return { text, defaultValue: text } as never;
-  });
-  const labelStyle = useAnimatedStyle(() => ({ opacity: held.get() }));
-
   const pane = (song: Song, live: boolean) => (
     <View style={[s.pane, { width: w || "100%" }]}>
       <View
-        style={{ paddingTop: 14, paddingHorizontal: 14 }}
+        style={s.head}
         accessible={live}
         accessibilityRole={live ? "adjustable" : undefined}
         accessibilityLabel={live ? `${song.title}, ${song.artist}` : undefined}
@@ -314,57 +292,62 @@ export function MediaTile({
         }
         onAccessibilityAction={(e) => change(e.nativeEvent.actionName === "increment")}
       >
-        <Txt w="600" size={14.5} lines={1}>
-          {song.title}
-        </Txt>
-        <Txt size={12.5} color={k.sub} lines={1}>
-          {song.artist}
-        </Txt>
+        <Cover art={song.art} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Txt w="600" size={14.5} lines={1}>
+            {song.title}
+          </Txt>
+          <Txt size={12.5} color={k.sub} lines={1} style={{ marginTop: 1 }}>
+            {song.artist}
+          </Txt>
+        </View>
       </View>
 
-      {/* The rim: how far through the song. */}
-      {live ? <Rim progress={progress} /> : null}
-
-      {live ? (
-        <GestureDetector gesture={turn}>
-          <Reanimated.View
-            style={[s.rec, recordStyle]}
-            accessible
-            accessibilityRole="adjustable"
-            accessibilityLabel="The record"
-            accessibilityHint="Hold it, then turn it to seek. Adjust moves 10 seconds."
-            accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
-            onAccessibilityAction={(e) => {
-              const at = posNow();
-              if (!player || at == null) return;
-              const by = e.nativeEvent.actionName === "increment" ? 10_000 : -10_000;
-              onSeek(player.id, Math.max(0, at + by));
+      <View style={{ marginTop: "auto" }}>
+        {live ? (
+          <Scrubber
+            gesture={scrub}
+            pos={pos}
+            len={lenSV}
+            held={held}
+            barW={barW}
+            enabled={seekable}
+            onAdjust={(by) => {
+              if (!player || player.position === null) return;
+              onDrop(Math.max(0, Math.min(len, pos.get() + by)));
             }}
+          />
+        ) : (
+          <View style={{ height: BAR + 14 }} />
+        )}
+        <View style={s.ctl}>
+          <Round
+            icon="rew"
+            label="Back 10 seconds"
+            onPress={() => jump(-10_000)}
+            disabled={!live || !seekable}
+          />
+          <Pressable
+            onPress={() => player && onAction(player.id, "play-pause")}
+            disabled={!live || !player}
+            accessibilityRole="button"
+            accessibilityLabel={playing ? "Pause" : "Play"}
+            hitSlop={6}
+            style={({ pressed }) => [
+              s.pp,
+              { opacity: player ? 1 : 0.4, transform: [{ scale: pressed ? 0.92 : 1 }] },
+            ]}
           >
-            <Record art={song.art} />
-          </Reanimated.View>
-        </GestureDetector>
-      ) : (
-        <View style={[s.rec, { opacity: 0.85 }]}>
-          <Record art={song.art} />
+            <Icon name={playing ? "pause" : "play"} size={17} color={k.ink} />
+          </Pressable>
+          <Round
+            icon="fwd"
+            label="Forward 10 seconds"
+            onPress={() => jump(10_000)}
+            disabled={!live || !seekable}
+          />
         </View>
-      )}
-
-      {live ? (
-        <Pressable
-          onPress={() => player && onAction(player.id, "play-pause")}
-          disabled={!player}
-          accessibilityRole="button"
-          accessibilityLabel={playing ? "Pause" : "Play"}
-          hitSlop={6}
-          style={({ pressed }) => [
-            s.pp,
-            { opacity: player ? 1 : 0.4, transform: [{ scale: pressed ? 0.92 : 1 }] },
-          ]}
-        >
-          <Icon name={playing ? "pause" : "play"} size={18} color={k.ink} />
-        </Pressable>
-      ) : null}
+      </View>
     </View>
   );
 
@@ -387,172 +370,262 @@ export function MediaTile({
           {pane(current, true)}
           {pane(next, false)}
         </Animated.View>
-        <Reanimated.View style={[s.seek, labelStyle]} pointerEvents="none">
-          <AnimatedInput
-            editable={false}
-            underlineColorAndroid="transparent"
-            animatedProps={labelProps}
-            style={s.seekText}
-          />
-        </Reanimated.View>
       </Tile>
     </GestureDetector>
   );
 }
 
 /**
- * The progress rim without SVG: a faint full ring, and a bright one revealed
- * by two half-rings turned on the UI thread (right half for the first half
- * of the song, left half for the second).
+ * The scrub bar: a 3 pt track that grows to 7 under the finger, the played
+ * part filled, a handle and the time over it while held, and the time played
+ * and left underneath. All of it from shared values, on the UI thread.
  */
-function Rim({ progress }: { progress: SharedValue<number> }) {
-  const first = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${Math.min(progress.get(), 0.5) * 360}deg` }],
+function Scrubber({
+  gesture,
+  pos,
+  len,
+  held,
+  barW,
+  enabled,
+  onAdjust,
+}: {
+  gesture: ReturnType<typeof usePanGesture>;
+  pos: SharedValue<number>;
+  len: SharedValue<number>;
+  held: SharedValue<number>;
+  barW: SharedValue<number>;
+  enabled: boolean;
+  /** Accessibility: move by this many ms. */
+  onAdjust: (by: number) => void;
+}) {
+  const frac = (): number => {
+    "worklet";
+    const l = len.get();
+    return l > 0 ? Math.max(0, Math.min(1, pos.get() / l)) : 0;
+  };
+  const track = useAnimatedStyle(() => ({ transform: [{ scaleY: 1 + (GROW - 1) * held.get() }] }));
+  const fill = useAnimatedStyle(() => ({
+    transform: [{ translateX: -barW.get() * (1 - frac()) }],
   }));
-  const second = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${Math.max(progress.get() - 0.5, 0) * 360}deg` }],
-    opacity: progress.get() > 0.5 ? 1 : 0,
+  const knob = useAnimatedStyle(() => ({
+    opacity: held.get(),
+    transform: [{ translateX: frac() * barW.get() - KNOB / 2 }, { scale: 0.4 + 0.6 * held.get() }],
   }));
+  const bubble = useAnimatedStyle(() => {
+    const x = Math.max(22, Math.min(barW.get() - 22, frac() * barW.get()));
+    return { opacity: held.get(), transform: [{ translateX: x - 24 }] };
+  });
+  const bubbleText = useAnimatedProps(() => {
+    const text = clockW(pos.get());
+    return { text, defaultValue: text } as never;
+  });
+  const played = useAnimatedProps(() => {
+    const text = clockW(pos.get());
+    return { text, defaultValue: text } as never;
+  });
+  const left = useAnimatedProps(() => {
+    const text = `−${clockW(len.get() - pos.get())}`;
+    return { text, defaultValue: text } as never;
+  });
+  const times = useAnimatedStyle(() => ({ opacity: 0.62 + 0.38 * held.get() }));
+
   return (
-    <View style={s.arc} pointerEvents="none">
-      <View style={[s.ring, { borderColor: "rgba(239,231,220,0.1)" }]} />
-      {/* The right half of the circle shows the left half-ring turned by up to 180°. */}
-      <View style={[s.clip, { left: ARC / 2 }]}>
-        <Reanimated.View
-          style={[s.half, { left: -ARC / 2, transformOrigin: "right center" }, first]}
+    <View>
+      <GestureDetector gesture={gesture}>
+        <View
+          style={s.bar}
+          onLayout={(e) => barW.set(e.nativeEvent.layout.width)}
+          accessible
+          accessibilityRole="adjustable"
+          accessibilityLabel="Position in the song"
+          accessibilityHint="Drag to seek. Adjust moves 10 seconds."
+          accessibilityState={{ disabled: !enabled }}
+          accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+          onAccessibilityAction={(e) =>
+            onAdjust(e.nativeEvent.actionName === "increment" ? 10_000 : -10_000)
+          }
         >
-          <View style={[s.ring, { left: 0 }]} />
-        </Reanimated.View>
-      </View>
-      {/* The left half shows the right half-ring turned by up to 180°. */}
-      <View style={[s.clip, { left: 0 }]}>
-        <Reanimated.View
-          style={[s.half, { left: ARC / 2, transformOrigin: "left center" }, second]}
-        >
-          <View style={[s.ring, { left: -ARC / 2 }]} />
-        </Reanimated.View>
-      </View>
+          <Reanimated.View style={[s.track, track]}>
+            <Reanimated.View style={[s.fill, fill]} />
+          </Reanimated.View>
+          <Reanimated.View style={[s.knob, knob]} pointerEvents="none" />
+          <Reanimated.View style={[s.bubble, bubble]} pointerEvents="none">
+            <AnimatedInput
+              editable={false}
+              underlineColorAndroid="transparent"
+              animatedProps={bubbleText}
+              style={s.bubbleText}
+            />
+          </Reanimated.View>
+        </View>
+      </GestureDetector>
+      <Reanimated.View style={[s.times, times]} pointerEvents="none">
+        <AnimatedInput
+          editable={false}
+          underlineColorAndroid="transparent"
+          animatedProps={played}
+          style={s.time}
+        />
+        <AnimatedInput
+          editable={false}
+          underlineColorAndroid="transparent"
+          animatedProps={left}
+          style={[s.time, { textAlign: "right" }]}
+        />
+      </Reanimated.View>
     </View>
   );
 }
 
-/**
- * A record: grooves, the cover as its label, the hole. Memoized with a fixed
- * image source, so the cover never reloads (or flickers) unless it changes.
- */
-const Record = memo(function Record({ art }: { art: string | null }) {
-  const source = useMemo(() => (art ? { uri: art } : null), [art]);
+function Round({
+  icon,
+  label,
+  onPress,
+  disabled,
+}: {
+  icon: "rew" | "fwd";
+  label: string;
+  onPress: () => void;
+  disabled: boolean;
+}) {
   return (
-    <View style={s.vinyl}>
-      {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
-        <View
-          key={i}
-          style={[
-            s.groove,
-            {
-              margin: 8 + i * 7,
-              borderColor: i % 2 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.35)",
-            },
-          ]}
-        />
-      ))}
-      <View style={s.label}>
-        {source ? (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={8}
+      style={({ pressed }) => [
+        s.round,
+        { backgroundColor: pressed ? k.lift : "transparent", opacity: disabled ? 0.4 : 1 },
+      ]}
+    >
+      <Icon name={icon} size={18} color={k.sub} />
+    </Pressable>
+  );
+}
+
+/**
+ * The cover, fading in once it has loaded (never popping). Memoized with a
+ * fixed source, so it never reloads or flickers unless the song changes.
+ */
+const Cover = memo(function Cover({ art }: { art: string | null }) {
+  const source = useMemo(() => (art ? { uri: art } : null), [art]);
+  const shown = useSharedValue(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new cover fades in again
+  useEffect(() => {
+    shown.set(0);
+  }, [art]);
+  const fade = useAnimatedStyle(() => ({ opacity: shown.get() }));
+  return (
+    <View style={s.cover}>
+      <LinearGradient
+        colors={[...NO_COVER]}
+        locations={[0, 0.35, 0.7, 1]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
+      {source ? (
+        <Reanimated.View style={[StyleSheet.absoluteFill, fade]}>
           <Image
             source={source}
             style={StyleSheet.absoluteFill}
             fadeDuration={0}
             resizeMethod="resize"
+            onLoad={() => shown.set(withTiming(1, { duration: 220 }))}
           />
-        ) : (
-          <LinearGradient
-            colors={[...NO_COVER]}
-            locations={[0, 0.35, 0.7, 1]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={StyleSheet.absoluteFill}
-          />
-        )}
-        <View style={s.hole} />
-      </View>
+        </Reanimated.View>
+      ) : null}
     </View>
   );
 });
 
 const s = StyleSheet.create({
-  pane: { height: "100%", overflow: "hidden" },
-  rec: { position: "absolute", width: REC, height: REC, right: -34, bottom: -40 },
-  arc: { position: "absolute", right: -40, bottom: -46, width: ARC, height: ARC },
-  ring: {
-    position: "absolute",
-    top: 0,
-    width: ARC,
-    height: ARC,
-    borderRadius: ARC / 2,
-    borderWidth: RING,
-    borderColor: k.brass2,
-  },
-  clip: { position: "absolute", top: 0, width: ARC / 2, height: ARC, overflow: "hidden" },
-  half: { position: "absolute", top: 0, width: ARC / 2, height: ARC, overflow: "hidden" },
-  vinyl: {
-    width: REC,
-    height: REC,
-    borderRadius: REC / 2,
-    backgroundColor: k.tile,
+  pane: { height: "100%", padding: 12, overflow: "hidden" },
+  head: { flexDirection: "row", alignItems: "center", gap: 10 },
+  cover: {
+    width: COVER,
+    height: COVER,
+    borderRadius: 14,
+    overflow: "hidden",
     borderWidth: 1,
     borderColor: k.edge,
-    alignItems: "center",
-    justifyContent: "center",
-    elevation: 12,
-    shadowColor: "#000",
-    shadowOpacity: 0.6,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 10 },
   },
-  groove: {
+  bar: { height: BAR, justifyContent: "center" },
+  track: {
+    height: TRACK,
+    borderRadius: TRACK / 2,
+    backgroundColor: k.lift,
+    overflow: "hidden",
+  },
+  fill: {
     position: "absolute",
     top: 0,
-    right: 0,
     bottom: 0,
     left: 0,
-    borderRadius: REC,
-    borderWidth: 1,
+    right: 0,
+    backgroundColor: k.text,
+    borderRadius: TRACK / 2,
   },
-  label: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    overflow: "hidden",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  hole: { width: 8, height: 8, borderRadius: 4, backgroundColor: k.bg },
-  pp: {
+  knob: {
     position: "absolute",
-    left: 12,
-    bottom: 12,
-    width: 40,
-    height: 40,
-    borderRadius: 99,
+    left: 0,
+    top: (BAR - KNOB) / 2,
+    width: KNOB,
+    height: KNOB,
+    borderRadius: KNOB / 2,
+    backgroundColor: k.text,
+  },
+  bubble: {
+    position: "absolute",
+    left: 0,
+    top: -24,
+    width: 48,
+    height: 22,
+    borderRadius: 11,
     backgroundColor: k.text,
     alignItems: "center",
     justifyContent: "center",
   },
-  seek: {
-    position: "absolute",
-    left: 12,
-    top: 52,
-    backgroundColor: k.text,
-    paddingHorizontal: 10,
-    borderRadius: 99,
-  },
-  seekText: {
+  bubbleText: {
     color: k.ink,
     fontFamily: font.semi,
-    fontSize: 13,
+    fontSize: 12,
     padding: 0,
-    paddingVertical: 4,
-    minWidth: 90,
+    textAlign: "center",
+    width: 48,
     includeFontPadding: false,
+  },
+  times: { flexDirection: "row", justifyContent: "space-between", marginTop: -6, height: 14 },
+  time: {
+    color: k.sub,
+    fontFamily: font.body,
+    fontSize: 11,
+    padding: 0,
+    minWidth: 44,
+    includeFontPadding: false,
+    fontVariant: ["tabular-nums"],
+  },
+  ctl: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 2,
+  },
+  round: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pp: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: k.text,
+    alignItems: "center",
+    justifyContent: "center",
   },
 });

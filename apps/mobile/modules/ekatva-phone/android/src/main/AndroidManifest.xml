@@ -26,6 +26,20 @@
        (adb shell pm grant io.github.theyashsawarkar.ekatva android.permission.WRITE_SECURE_SETTINGS). -->
   <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" xmlns:tools="http://schemas.android.com/tools" tools:ignore="ProtectedPermissions" />
 
+  <!-- Apps from the laptop: installing asks you (a new app), uninstalling asks you. -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+  <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+  <!-- Seeing the apps it installed (their version and signing key, before an update): Android 11+
+       hides other apps unless named ahead, and an agent's builds can't be. Not on the Play Store. -->
+  <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" xmlns:tools="http://schemas.android.com/tools" tools:ignore="QueryAllPackagesPermission" />
+  <!-- The logs of the apps it installed, for an agent fixing one: granted once over USB
+       (adb shell pm grant io.github.theyashsawarkar.ekatva android.permission.READ_LOGS). -->
+  <uses-permission android:name="android.permission.READ_LOGS" xmlns:tools="http://schemas.android.com/tools" tools:ignore="ProtectedPermissions" />
+  <!-- Vayu's own phone apps it hands files to ("Add to Vāgdevī"): Android shows only the apps an app names. -->
+  <queries>
+    <package android:name="io.github.theyashsawarkar.vagdevi" />
+  </queries>
+
   <application>
     <!-- Locking the phone: you turn this on once, in the app's settings. -->
     <receiver

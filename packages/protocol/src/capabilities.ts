@@ -25,6 +25,12 @@ export const CAPABILITIES = {
     title: "Start agent sessions",
     detail: "a new Claude session in one of your projects",
   },
+  accounts: {
+    side: "laptop",
+    risk: "medium",
+    title: "Claude accounts (vesha)",
+    detail: "see their usage and limits, switch the active one, pause or resume one, auto-switch",
+  },
   files: {
     side: "laptop",
     risk: "high",
@@ -166,6 +172,20 @@ export const CAPABILITIES = {
     risk: "medium",
     title: "Send files and links to the phone",
     detail: "files land in Download/ekatva, links open, text on the clipboard",
+  },
+  "phone.install": {
+    side: "phone",
+    risk: "high",
+    title: "Install apps on the phone",
+    detail:
+      "APKs from the laptop: a new app asks you on the phone, updates of the apps it installed don't; uninstalling asks you",
+  },
+  "phone.logs": {
+    side: "phone",
+    risk: "high",
+    title: "Read the logs of the apps it installed",
+    detail:
+      "debug output and crashes of apps installed through ekatva, and ekatva's own: for an agent fixing a build",
   },
   "phone.apps": {
     side: "phone",

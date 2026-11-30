@@ -62,6 +62,71 @@ export const LaptopNotification = z.object({
 });
 export type LaptopNotification = z.infer<typeof LaptopNotification>;
 
+/** The largest APK the phone takes from the laptop. */
+export const PACKAGE_MAX = 1024 ** 3;
+
+/** An APK, as the phone reads it before installing it. */
+export const ApkInfo = z.object({
+  package: z.string(),
+  label: z.string(),
+  versionName: z.string(),
+  versionCode: z.number(),
+  /** SHA-256 of its signing certificate, hex. */
+  cert: z.string(),
+  size: z.number(),
+});
+export type ApkInfo = z.infer<typeof ApkInfo>;
+
+/** An app installed through ekatva, as the phone keeps track of it. */
+export const PhonePackage = z.object({
+  package: z.string(),
+  label: z.string(),
+  versionName: z.string(),
+  versionCode: z.number(),
+  cert: z.string(),
+  /** Who sent it: "Claude Code (via the laptop)", "the laptop". */
+  from: z.string(),
+  installedAt: z.number(),
+  updatedAt: z.number(),
+  /** Still on the phone (false: uninstalled some other way). */
+  present: z.boolean(),
+});
+export type PhonePackage = z.infer<typeof PhonePackage>;
+
+export const InstallOutcome = z.object({
+  outcome: z.enum([
+    "installed",
+    "updated",
+    "reinstalled",
+    "uninstalled",
+    "cancelled",
+    "refused",
+    "failed",
+  ]),
+  package: z.string(),
+  label: z.string(),
+  versionName: z.string(),
+  /** Why, when it didn't happen. */
+  message: z.string().nullable(),
+});
+export type InstallOutcome = z.infer<typeof InstallOutcome>;
+
+/** An app's logs on the phone (logcat), for an agent debugging it. */
+export const AppLogs = z.object({
+  package: z.string(),
+  /** The lines, oldest first ("11-30 18:20:59.123  1234  1250 E ReactNativeJS: …"). */
+  text: z.string(),
+  lines: z.number(),
+  /**
+   * False until READ_LOGS is granted once over USB: Android then shows an app
+   * only its own lines, so another app's come back empty.
+   */
+  complete: z.boolean(),
+  /** What to do when it isn't complete. */
+  hint: z.string().nullable(),
+});
+export type AppLogs = z.infer<typeof AppLogs>;
+
 export interface PhoneServices {
   status(): Promise<PhoneStatus>;
   lock(): Promise<Done<null>>;
@@ -114,6 +179,29 @@ export interface PhoneServices {
       finish(id: string): Promise<{ ref: string }>;
       cancel(id: string): Promise<void>;
     };
+  };
+  /**
+   * Apps installed from the laptop (APKs): sent in pieces like a shared file,
+   * then installed. A new app asks you on the phone (Android's own dialog);
+   * an update of an app ekatva installed goes in by itself. Never a
+   * downgrade, never one signed by another key.
+   */
+  packages: {
+    list(): Promise<PhonePackage[]>;
+    begin(name: string, size: number, from: string): Promise<{ id: string }>;
+    put(id: string, data: string): Promise<void>;
+    /** All there: what the APK is (nothing installed yet); `ref` names it to install. */
+    finish(id: string): Promise<{ ref: string; apk: ApkInfo }>;
+    /** Waits for your answer on the phone when Android asks (a new app). */
+    install(ref: string, from: string): Promise<Done<InstallOutcome>>;
+    /** Android asks you on the phone. */
+    uninstall(pkg: string, from: string): Promise<Done<InstallOutcome>>;
+    open(pkg: string): Promise<Done<null>>;
+    /**
+     * Its log lines on the phone (an app ekatva installed, or ekatva itself):
+     * the latest `lines`, or only its crashes.
+     */
+    logs(pkg: string, lines: number, crashes: boolean): Promise<AppLogs>;
   };
   undo: Undoer;
 }
@@ -253,6 +341,82 @@ export const phoneRouter = api.router({
   share: shareRouter(api, "phone.share", (ctx) => ctx.services.share),
   files: filesRouter(api, "phone.files", null, (ctx) => ctx.services.files),
   journal: journalRouter(api, "phone.journal", (ctx) => ctx.services.undo, capOf),
+  packages: api.router({
+    list: p.meta({ cap: "phone.install" }).query(({ ctx }) => ctx.services.packages.list()),
+    begin: p
+      .meta({ cap: "phone.install", record: false })
+      .input(
+        z.object({
+          name: z.string().min(1).max(300),
+          size: z.number().int().min(1).max(PACKAGE_MAX),
+        }),
+      )
+      .mutation(({ ctx, input }) =>
+        ctx.services.packages.begin(input.name, input.size, ctx.actor.name),
+      ),
+    put: p
+      .meta({ cap: "phone.install", record: false })
+      .input(z.object({ id: z.string().max(64), data: z.string().max(CHUNK * 2) }))
+      .mutation(({ ctx, input }) => ctx.services.packages.put(input.id, input.data)),
+    finish: p
+      .meta({ cap: "phone.install", record: false })
+      .input(z.object({ id: z.string().max(64) }))
+      .mutation(({ ctx, input }) => ctx.services.packages.finish(input.id)),
+    install: p
+      .meta({ cap: "phone.install" })
+      .input(
+        z.object({ ref: z.string().max(200), from: z.string().max(120).nullable().default(null) }),
+      )
+      .mutation(async ({ ctx, input }) =>
+        done(
+          ctx,
+          await ctx.services.packages.install(
+            input.ref,
+            input.from ? `${input.from} (via ${ctx.actor.name})` : ctx.actor.name,
+          ),
+        ),
+      ),
+    uninstall: p
+      .meta({ cap: "phone.install" })
+      .input(
+        z.object({
+          package: z.string().max(200),
+          from: z.string().max(120).nullable().default(null),
+        }),
+      )
+      .mutation(async ({ ctx, input }) =>
+        done(
+          ctx,
+          await ctx.services.packages.uninstall(
+            input.package,
+            input.from ? `${input.from} (via ${ctx.actor.name})` : ctx.actor.name,
+          ),
+        ),
+      ),
+    open: p
+      .meta({ cap: "phone.install" })
+      .input(z.object({ package: z.string().max(200) }))
+      .mutation(async ({ ctx, input }) =>
+        done(ctx, await ctx.services.packages.open(input.package)),
+      ),
+    logs: p
+      .meta({
+        cap: "phone.logs",
+        audit: true,
+        summary: (i: unknown) =>
+          `Read the phone's logs of ${(i as { package?: string } | null)?.package ?? "an app"}`,
+      })
+      .input(
+        z.object({
+          package: z.string().max(200),
+          lines: z.number().int().min(1).max(5000).default(500),
+          crashes: z.boolean().default(false),
+        }),
+      )
+      .query(({ ctx, input }) =>
+        ctx.services.packages.logs(input.package, input.lines, input.crashes),
+      ),
+  }),
   apps: api.router({
     list: p.meta({ cap: "phone.apps" }).query(({ ctx }) => ctx.services.apps.list()),
     invoke: p

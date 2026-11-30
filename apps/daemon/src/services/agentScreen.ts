@@ -37,17 +37,22 @@ export interface Screen {
 
 const BOX = /^[\s│┃|╭╮╰╯─━]+|[\s│┃|╭╮╰╯─━]+$/g;
 const OPTION = /^(?:[❯›>▶]\s*)?(\d{1,2})[.)]\s+(.+)$/;
-const RULE = /^[\s─━═╌┄-]{10,}$/;
+/** A rule line; Claude's may carry the session's name at its end ("──── my fix ─"). */
+const RULE = /^[\s─━═╌┄-]{10,}(?:\s\S.*?\s[─━═-]{1,3})?\s*$/;
 
 const clean = (line: string) => line.replace(BOX, "").trim();
 /** Below an unnumbered menu. */
 const CONFIRM = /Enter to confirm/i;
 const CURSOR = /^(\s*)[❯›]\s+(\S.*)$/;
 
-/** True when the agent's input box is there and empty: it's ready for a prompt. */
+/**
+ * True when the agent's input box is there: its "❯" line under a rule. It
+ * may hold Claude's own dim suggestion ("❯ Try …"), which a plain capture
+ * can't tell from typed words: `draftOf` on a capture with colours can.
+ */
 export function readyForInput(capture: string): boolean {
   const lines = capture.replace(/\s+$/, "").split("\n");
-  return lines.some((l, i) => /^\s*❯\s*$/.test(l) && RULE.test(lines[i - 1] ?? ""));
+  return lines.some((l, i) => /^\s*❯(\s|$)/.test(l) && RULE.test(lines[i - 1] ?? ""));
 }
 
 /** A menu with a cursor and no numbers, above "Enter to confirm". */

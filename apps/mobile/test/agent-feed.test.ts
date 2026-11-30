@@ -1,6 +1,6 @@
 import type { AgentItem, AgentUpdate } from "@ekatva/protocol";
 import { describe, expect, it } from "vitest";
-import { applyUpdate, type Feed, hasOlder, prepend, rows } from "../src/core/agent-feed";
+import { applyUpdate, type Feed, hasOlder, prepend, rows, talkOnly } from "../src/core/agent-feed";
 import { markdown, spans } from "../src/core/markdown";
 
 const says = (n: number, text = `s${n}`): AgentItem => ({ kind: "says", n, at: 0, text });
@@ -96,6 +96,22 @@ describe("markdown", () => {
     expect(spans("**bold `code`**")).toMatchObject([
       { text: "bold ", bold: true },
       { text: "code", code: true, bold: true },
+    ]);
+  });
+});
+
+describe("the chat: the conversation only", () => {
+  it("keeps your messages and its replies, not its steps, notes or the rename", () => {
+    const items = [
+      { kind: "you", n: 0, at: 0, text: "/rename my fix", images: 0 },
+      { kind: "you", n: 0, at: 1, text: "fix it", images: 0 },
+      { kind: "tool", n: 1, at: 2, name: "Bash", title: "ls", state: "ok", output: "" },
+      { kind: "note", n: 2, at: 3, text: "Interrupted", tone: "info" },
+      { kind: "says", n: 3, at: 4, text: "Done." },
+    ] as unknown as AgentItem[];
+    expect(talkOnly(rows(items)).map((r) => (r.kind === "item" ? r.item.kind : r.kind))).toEqual([
+      "says",
+      "you",
     ]);
   });
 });

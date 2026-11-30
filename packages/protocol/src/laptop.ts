@@ -24,6 +24,7 @@ import {
 import { CAPABILITIES, type Capability, PRESETS } from "./capabilities.js";
 import { CHUNK, type Done, type FileService, filesRouter } from "./files.js";
 import { journalRouter, type Undoer } from "./journalRouter.js";
+import type { ApkInfo, InstallOutcome } from "./phone.js";
 import { SHARE_MAX, type ShareService, shareRouter } from "./share.js";
 import { type Act, type BaseContext, createApi } from "./trpc.js";
 
@@ -52,6 +53,46 @@ export const Question = z.object({
   hash: z.string(),
 });
 export type Question = z.infer<typeof Question>;
+
+/**
+ * An agent's questions (dvarapala's ask_user): every question, its header,
+ * each option's description, and whether several can be picked. Answered
+ * with asks.answer.
+ */
+export const Ask = z.object({
+  /** The tool call's id: an answer names it, so it can't land on a later question. */
+  id: z.string(),
+  questions: z.array(
+    z.object({
+      header: z.string(),
+      question: z.string(),
+      multi: z.boolean(),
+      options: z.array(z.object({ label: z.string(), description: z.string() })),
+    }),
+  ),
+});
+export type Ask = z.infer<typeof Ask>;
+
+/** One answer per question: the options picked (by index) and/or your own words. */
+export const AskAnswer = z.object({
+  picks: z.array(z.number().int().min(0).max(8)).max(9),
+  text: z.string().max(2000).nullable(),
+});
+export type AskAnswer = z.infer<typeof AskAnswer>;
+
+/**
+ * An agent's questions for you (dvarapala's ask_user, any agent): open on the
+ * laptop's window and the phone at once; the first answer wins.
+ */
+export const AgentAsk = z.object({
+  /** ekatva's own id for it. */
+  id: z.string(),
+  requester: z.string(),
+  reason: z.string(),
+  questions: Ask.shape.questions,
+  at: z.number(),
+});
+export type AgentAsk = z.infer<typeof AgentAsk>;
 
 export const AgentSession = z.object({
   /** The tmux pane: "%12". */
@@ -176,16 +217,82 @@ export const RootRequest = z.object({
   via: z.enum(["anumati", "polkit"]),
   requester: z.string(),
   reason: z.string(),
-  commands: z.array(z.object({ cmd: z.string(), why: z.string() })),
+  commands: z.array(
+    z.object({
+      cmd: z.string(),
+      why: z.string(),
+      /** dvarapala's "as": root (from /, needs the password) or the user (in `cwd`, a click). */
+      as: z.enum(["root", "user"]).default("root"),
+      cwd: z.string().nullable().default(null),
+    }),
+  ),
   at: z.number(),
-  /** waiting for an answer · checking the password · wrong (try again) */
-  state: z.enum(["waiting", "checking", "wrong"]),
-  /** Wrong passwords so far. */
+  /**
+   * waiting for an answer · checking a password · wrong (try again) ·
+   * running (answered: what was allowed runs; `results` follows it)
+   */
+  state: z.enum(["waiting", "checking", "wrong", "running"]),
+  /** Wrong passwords so far (the laptop's and the phone's together). */
   attempts: z.number(),
+  /** Who is answering (while checking) or answered (while running); null: nobody yet. */
+  by: z.enum(["phone", "laptop"]).nullable().default(null),
+  /** While running: each command's state, in order (skipped: not allowed, or after a failure). */
+  results: z
+    .array(
+      z.object({
+        state: z.enum(["waiting", "running", "ok", "failed", "skipped"]),
+        exit: z.number().nullable(),
+      }),
+    )
+    .default([]),
   /** The window's own id: its entry in the history, once it ends. */
   ref: z.string().nullable().optional(),
 });
 export type RootRequest = z.infer<typeof RootRequest>;
+
+/** One limit of a Claude account (vesha): how much is used, and when it resets. */
+export const AccountLimit = z.object({
+  pct: z.number().nullable(),
+  /** ms since the epoch; null when it hasn't started (nothing used yet). */
+  resetsAt: z.number().nullable(),
+});
+export type AccountLimit = z.infer<typeof AccountLimit>;
+
+/** A Claude Code account, as vesha keeps it. No email is sent: the name is enough. */
+export const Account = z.object({
+  name: z.string(),
+  plan: z.string(),
+  /** The active one: every claude uses it (unless a folder rule says otherwise). */
+  active: z.boolean(),
+  /** Kept out of automatic switching. */
+  paused: z.boolean(),
+  /** The one vesha calls main (the account it started with). */
+  main: z.boolean(),
+  fiveHour: AccountLimit.nullable(),
+  week: AccountLimit.nullable(),
+  /** Why its usage couldn't be read, in vesha's words. */
+  error: z.string().nullable(),
+  /** Where automatic switching would go next (vesha's own pick). */
+  next: z.boolean().default(false),
+  /** When every account is near its limit: from when it would (its reset), ms since the epoch. */
+  nextAt: z.number().nullable().default(null),
+});
+export type Account = z.infer<typeof Account>;
+
+/** vesha on the laptop: the accounts, the auto switch, the folder rules. */
+export const Accounts = z.object({
+  accounts: z.array(Account),
+  /** Switch by itself at the limit (null: this vesha can't say). */
+  auto: z.boolean().nullable(),
+  /** The share of a limit it switches at. */
+  switchAt: z.number().nullable(),
+  /** The watcher that does the switching runs. */
+  watcher: z.boolean().nullable(),
+  folders: z.array(z.object({ folder: z.string(), account: z.string() })),
+  /** When this was read, ms since the epoch. */
+  at: z.number(),
+});
+export type Accounts = z.infer<typeof Accounts>;
 
 /** A tmux session on the laptop (the terminal opens the first: the one used last). */
 export const TerminalSession = z.object({
@@ -440,6 +547,7 @@ export interface LaptopServices {
       project: string,
       prompt: string | null,
       agent: "claude" | "codex",
+      opts?: { name?: string | null; trust?: boolean },
     ): Promise<Done<AgentSession>>;
   };
   media: {
@@ -465,6 +573,21 @@ export interface LaptopServices {
     sync: { get(): Promise<boolean>; set(on: boolean): Promise<Done<null>> };
   };
   files: FileService;
+  /** vesha (Claude accounts); null when it isn't installed. */
+  accounts: {
+    get(fresh: boolean): Promise<Accounts>;
+    /** Make it the active one (resuming it first when paused). */
+    use(name: string): Promise<Done<Accounts>>;
+    pause(name: string, paused: boolean): Promise<Done<Accounts>>;
+    auto(on: boolean): Promise<Done<Accounts>>;
+  } | null;
+  /** Agents' questions (dvarapala's ask_user); null when the socket isn't up. */
+  asks: {
+    pending(): Promise<AgentAsk[]>;
+    changes(signal: AbortSignal | undefined): AsyncIterable<AgentAsk[]>;
+    /** One answer per question, or null to dismiss it. */
+    answer(id: string, answers: AskAnswer[] | null): Promise<Done<null>>;
+  } | null;
   root: {
     pending(): Promise<RootRequest[]>;
     changes(signal: AbortSignal | undefined): AsyncIterable<RootRequest[]>;
@@ -695,6 +818,16 @@ export interface LocalServices {
     path: string,
     input: unknown,
   ): Promise<unknown>;
+  /**
+   * Sends an APK from this laptop to a phone and installs it there (one step,
+   * one entry in the log): a new app asks you on the phone, an update of one
+   * ekatva installed doesn't. `from`: who asked (an agent's name).
+   */
+  installApk(
+    key: string | null,
+    path: string,
+    from: string | null,
+  ): Promise<Done<InstallOutcome & { apk: ApkInfo }>>;
 }
 
 export interface LaptopContext extends BaseContext {
@@ -863,10 +996,20 @@ const agents = api.router({
         project: z.string(),
         prompt: z.string().max(20_000).nullable().default(null),
         agent: z.enum(["claude", "codex"]).default("claude"),
+        /** What to call the session (tmux's name for it); null: the folder's name. */
+        name: z.string().max(40).nullable().default(null),
+        /** You trust the folder: its "trust this folder?" question is answered Yes for you. */
+        trust: z.boolean().default(false),
       }),
     )
     .mutation(async ({ ctx, input }) =>
-      done(ctx, await ctx.services.agents.start(input.project, input.prompt, input.agent)),
+      done(
+        ctx,
+        await ctx.services.agents.start(input.project, input.prompt, input.agent, {
+          name: input.name,
+          trust: input.trust,
+        }),
+      ),
     ),
 });
 
@@ -973,6 +1116,24 @@ const clipboard = api.router({
         done(ctx, await ctx.services.clipboard.sync.set(input.on)),
       ),
   }),
+});
+
+const asksService = (ctx: LaptopContext) => {
+  if (!ctx.services.asks)
+    throw new TRPCError({ code: "NOT_IMPLEMENTED", message: "agents' questions aren't set up" });
+  return ctx.services.asks;
+};
+const asks = api.router({
+  pending: p.meta({ cap: "agents" }).query(({ ctx }) => asksService(ctx).pending()),
+  watch: p
+    .meta({ cap: "agents" })
+    .subscription(({ ctx, signal }) => stream(asksService(ctx).changes(signal))),
+  answer: p
+    .meta({ cap: "agents" })
+    .input(z.object({ id: z.string(), answers: z.array(AskAnswer).max(4).nullable() }))
+    .mutation(async ({ ctx, input }) =>
+      done(ctx, await asksService(ctx).answer(input.id, input.answers)),
+    ),
 });
 
 const rootService = (ctx: LaptopContext) => {
@@ -1228,6 +1389,41 @@ const apps = api.router({
   }),
 });
 
+const accountsService = (ctx: LaptopContext) => {
+  if (!ctx.services.accounts)
+    throw new TRPCError({
+      code: "NOT_IMPLEMENTED",
+      message: "vesha isn't installed on this laptop",
+    });
+  return ctx.services.accounts;
+};
+const NAME = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[\w.@+-]+$/);
+const accounts = api.router({
+  /** `fresh`: ask for usage now instead of vesha's last few minutes'. */
+  get: p
+    .meta({ cap: "accounts" })
+    .input(z.object({ fresh: z.boolean().default(false) }).default({ fresh: false }))
+    .query(({ ctx, input }) => accountsService(ctx).get(input.fresh)),
+  use: p
+    .meta({ cap: "accounts" })
+    .input(z.object({ name: NAME }))
+    .mutation(async ({ ctx, input }) => done(ctx, await accountsService(ctx).use(input.name))),
+  pause: p
+    .meta({ cap: "accounts" })
+    .input(z.object({ name: NAME, paused: z.boolean() }))
+    .mutation(async ({ ctx, input }) =>
+      done(ctx, await accountsService(ctx).pause(input.name, input.paused)),
+    ),
+  auto: p
+    .meta({ cap: "accounts" })
+    .input(z.object({ on: z.boolean() }))
+    .mutation(async ({ ctx, input }) => done(ctx, await accountsService(ctx).auto(input.on))),
+});
+
 const link = api.router({
   route: p.meta({ cap: "status" }).query(({ ctx }) => ctx.services.link.route()),
   watch: p
@@ -1247,6 +1443,8 @@ export const laptopRouter = api.router({
   files: filesRouter(api, "files", "files.private", (ctx) => ctx.services.files),
   journal: journalRouter(api, "journal", (ctx) => ctx.services.undo, capOf),
   root,
+  asks,
+  accounts,
   notifications,
   input,
   terminal,
@@ -1338,6 +1536,18 @@ const admin = api.router({
       .query(({ ctx, input }) => local(ctx).log.list(input.host, input.after, input.limit)),
     check: p.meta({ cap: "admin" }).query(({ ctx }) => local(ctx).log.check()),
   }),
+  installApk: p
+    .meta({ cap: "admin" })
+    .input(
+      z.object({
+        key: z.string().nullable().default(null),
+        path: z.string().min(1).max(4096),
+        from: z.string().max(120).nullable().default(null),
+      }),
+    )
+    .mutation(async ({ ctx, input }) =>
+      done(ctx, await local(ctx).installApk(input.key, input.path, input.from)),
+    ),
   phone: api.router({
     query: p
       .meta({ cap: "admin" })

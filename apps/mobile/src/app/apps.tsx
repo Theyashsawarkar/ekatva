@@ -1,5 +1,6 @@
 /**
- * Apps on this phone that talk through ekatva: the ones you allowed (each
+ * Apps installed from the laptop (an agent's builds: ui/installed-apps.tsx),
+ * then apps on this phone that talk through ekatva: the ones you allowed (each
  * pinned to its signing certificate), the ones you refused, and any waiting
  * for you. Taking an approval back cuts the app off at once.
  */
@@ -9,6 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 import { View } from "react-native";
 import type { Approval } from "../core/apps";
 import { shortCert } from "../ui/app-requests";
+import { InstalledApps } from "../ui/installed-apps";
 import { H2, Item, List, Navbar, Page, Pill, Toggle, Txt, toast } from "../ui/lac";
 import { useApp, useLink } from "../ui/state";
 import { k } from "../ui/theme";
@@ -65,6 +67,7 @@ export default function Apps() {
         is signed, so a different app under the same name never gets in. The switch is whether your
         laptop may reach that app.
       </Txt>
+      <InstalledApps />
       <H2>Linked on this phone</H2>
       {allowed.length ? (
         <List>

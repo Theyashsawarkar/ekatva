@@ -23,20 +23,13 @@ import { Icon } from "../../ui/icon";
 import { Btn, Glyph, Page, Panel, Pill, Txt, toast } from "../../ui/lac";
 import { LaptopBell } from "../../ui/notes/bell";
 import { usePermissions } from "../../ui/permissions";
+import { rootSub, rootTitle } from "../../ui/root-words";
 import { useApp, useLaptop, useLink, usePoll, useWatch, watchOf } from "../../ui/state";
 import { k } from "../../ui/theme";
 
 /** Between tiles; and between the two capsules (wider, so they're narrower). */
 const GAP = 12;
 const CAPSULE_GAP = 22;
-
-/** dvarapala lets a root request wait this long. */
-const ROOT_EXPIRES_MS = 10 * 60_000;
-
-const clock = (ms: number) => {
-  const s = Math.max(0, Math.round(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-};
 
 /** Home: the laptop's, or the login screen's when nobody is logged in on it. */
 export default function Home() {
@@ -210,9 +203,9 @@ function LaptopHome() {
       {root ? (
         <AsksRow
           tone="rose"
-          title={`${root.requester} wants root`}
-          sub={`${root.commands.length} command${root.commands.length === 1 ? "" : "s"}, ${clock(root.at + ROOT_EXPIRES_MS - now)} left`}
-          action="Review"
+          title={rootTitle(root)}
+          sub={rootSub(root, now, laptop?.name ?? "the laptop")}
+          action={root.state === "running" ? "Watch" : "Review"}
           onPress={() => router.push({ pathname: "/root/[id]", params: { id: root.id } })}
         />
       ) : null}

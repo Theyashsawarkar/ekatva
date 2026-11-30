@@ -2,6 +2,7 @@
 import * as Clipboard from "expo-clipboard";
 import { memo, useMemo } from "react";
 import { Linking, Pressable, ScrollView, Text, View } from "react-native";
+import { highlight, type Tok } from "../core/highlight";
 import { type Md, markdown, type Span } from "../core/markdown";
 import { Txt, toast } from "./lac";
 import { font, k } from "./theme";
@@ -26,7 +27,40 @@ function Spans({ spans }: { spans: Span[] }) {
   ));
 }
 
+/** Code's colours: fixed, made for the code block's black, in light mode too (like the terminal). */
+const CODE: Record<Tok, string> = {
+  plain: "#e6dfd5",
+  punct: "#a99f93",
+  kw: "#d4a0e0",
+  str: "#a8cf9a",
+  com: "#7d7468",
+  num: "#e8b26a",
+  fn: "#86b4e8",
+  type: "#e3cfa9",
+  key: "#86b4e8",
+  add: "#a8cf9a",
+  del: "#ec8a86",
+};
+
+/** One line of code, each span keyed by where it starts in the line. */
+function CodeLine({ spans }: { spans: { t: Tok; s: string }[] }) {
+  let at = 0;
+  return spans.map((sp) => {
+    const key = at;
+    at += sp.s.length;
+    return (
+      <Text
+        key={key}
+        style={{ color: CODE[sp.t], fontStyle: sp.t === "com" ? "italic" : "normal" }}
+      >
+        {sp.s}
+      </Text>
+    );
+  });
+}
+
 export function Code({ text, lang = "" }: { text: string; lang?: string }) {
+  const lines = useMemo(() => highlight(text, lang), [text, lang]);
   return (
     <View
       style={{
@@ -64,8 +98,14 @@ export function Code({ text, lang = "" }: { text: string; lang?: string }) {
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: 12 }}
       >
-        <Txt mono size={12.5} color="#e6dfd5" style={{ lineHeight: 18 }}>
-          {text}
+        <Txt mono size={12.5} color={CODE.plain} style={{ lineHeight: 18 }}>
+          {lines.map((spans, y) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the lines of one fixed text
+            <Text key={y}>
+              <CodeLine spans={spans} />
+              {y < lines.length - 1 ? "\n" : ""}
+            </Text>
+          ))}
         </Txt>
       </ScrollView>
     </View>

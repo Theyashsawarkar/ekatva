@@ -1,12 +1,14 @@
 import type { RootRequest } from "@ekatva/protocol";
 import { router, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { TextInput, View } from "react-native";
+import { LaptopPasswords } from "../../core/vault";
+import { vaultBox } from "../../platform";
 import { errorText } from "../../ui/errors";
-import { Icon } from "../../ui/icon";
-import { Btn, Glyph, List, Sheet, Toggle, Txt } from "../../ui/lac";
+import { Icon, type IconName } from "../../ui/icon";
+import { Btn, Glyph, Sheet, Toggle, Txt } from "../../ui/lac";
 import { Outcome } from "../../ui/root-outcome";
-import { useApp, useLaptop, useLink, usePoll } from "../../ui/state";
+import { useApp, useLaptop, useLink, usePoll, useWatch, watchOf } from "../../ui/state";
 import { font, k } from "../../ui/theme";
 
 /** dvarapala's limits (dialog.py): open 10 minutes, 3 wrong passwords. */
@@ -19,12 +21,19 @@ const clock = (ms: number) => {
 };
 
 /**
- * A root request from the laptop: exactly the commands the window there
- * shows. Approving takes the laptop's password (your sudo password there),
- * not the phone's fingerprint: the window on the laptop checks it with sudo
- * and runs what's ticked. The same request is open on the laptop too; the
- * first answer, there or here, is the one that counts. Once it ends, this
- * screen shows how: what ran and each command's exit code.
+ * A request from dvarapala (an agent's commands) or pramana (an app wanting
+ * admin rights), open on the laptop's window and here at once: the first
+ * answer to reach the window wins
+ * (~/Documents/mockups/ekatva-dvarapala-screens.html).
+ *
+ * The commands come in two groups, as root (from /, needs the laptop's
+ * password) and as you (in their folder, a tap). Approving root sends the
+ * laptop's password, kept behind the fingerprint (the same one Unlock keeps;
+ * a refused one is forgotten at once and never tried again) or typed. The
+ * window checks it with sudo and runs only what's ticked, as if typed there;
+ * ekatva never runs anything as root. While someone answers on the laptop,
+ * this screen locks and says so; then it follows the run, command by command,
+ * whoever answered, and ends with how it went.
  */
 export default function Root() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -32,14 +41,19 @@ export default function Root() {
   const laptop = useLaptop();
   const link = useLink();
   const client = link.status === "online" ? session?.link.client : null;
-  const pending = usePoll(() => client?.root.pending.query() ?? null, [client], 1500);
+  const pending = useWatch(
+    "root.pending",
+    () => client?.root.pending.query() ?? null,
+    watchOf(client?.root.watch.subscribe),
+    [client],
+  );
   const r = pending.data?.find((x) => x.id === id);
   // Remember the request, to find its outcome once it's gone.
   const [seen, setSeen] = useState<RootRequest | null>(null);
   useEffect(() => {
     if (r) setSeen(r);
   }, [r]);
-  const ended = pending.data !== null && !r;
+  const ended = pending.data != null && !r;
   const history = usePoll(
     () => (ended ? (client?.root.history.query() ?? null) : null),
     [client, ended],
@@ -48,7 +62,10 @@ export default function Root() {
   const outcome = history.data?.find((h) => h.id === seen?.ref) ?? null;
 
   const [off, setOff] = useState<Set<number>>(new Set());
+  // "saved": the fingerprint sends the kept password; "type": typed here.
+  const [mode, setMode] = useState<"saved" | "type">(vaultBox ? "saved" : "type");
   const [password, setPassword] = useState("");
+  const [keep, setKeep] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -56,18 +73,30 @@ export default function Root() {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
+  /** What this phone sent last: the saved password, or a typed one to keep if it works. */
+  const sent = useRef<{ saved: boolean; typed: string | null } | null>(null);
 
-  const answer = async (approve: boolean) => {
-    if (!client || !r) return;
-    setBusy(true);
-    setError(null);
-    const allow = r.commands.map((_, i) => i).filter((i) => !off.has(i));
-    await client.root.respond
-      .mutate({ id: r.id, approve, password: approve ? password : null, allow })
-      .then(() => setPassword(""))
-      .catch((e: unknown) => setError(errorText(e)))
-      .finally(() => setBusy(false));
-  };
+  // The window's verdict on our answer: a wrong saved password is forgotten
+  // for good; a right typed one is kept (when asked to).
+  useEffect(() => {
+    const s = sent.current;
+    if (!r || !s || !laptop) return;
+    if (r.state === "wrong" && r.by === "phone") {
+      sent.current = null;
+      if (s.saved && vaultBox) {
+        void LaptopPasswords.set(vaultBox, laptop.key, null).catch(() => undefined);
+        setError(
+          `${laptop.name} refused the saved password, so it's forgotten. Type it (attempt ${r.attempts} of ${ATTEMPTS}).`,
+        );
+        setMode("type");
+      } else
+        setError(`That's not ${laptop.name}'s password · attempt ${r.attempts} of ${ATTEMPTS}`);
+    } else if (r.state === "running" && r.by === "phone") {
+      sent.current = null;
+      if (s.typed && keep && vaultBox)
+        void LaptopPasswords.set(vaultBox, laptop.key, s.typed).catch(() => undefined);
+    }
+  }, [r?.state, r?.attempts, r?.by, laptop, keep, r]);
 
   const name = laptop?.name ?? "the laptop";
 
@@ -81,12 +110,12 @@ export default function Root() {
             <Glyph name="spin" color={k.mute} size={42} radius={13} />
             <Txt size={15} color={k.sub} style={{ flex: 1, lineHeight: 21 }}>
               {seen
-                ? "Answered. Waiting for the result from the laptop…"
-                : "This request has been answered, or it expired."}
+                ? "It ended. Reading how from the laptop…"
+                : "This request has been answered, or it ran out of time."}
             </Txt>
           </View>
         )}
-        <Btn label="Root requests" onPress={() => router.replace("/root-history")} />
+        <Btn label="Requests you've answered" onPress={() => router.replace("/root-history")} />
       </Sheet>
     );
 
@@ -99,133 +128,321 @@ export default function Root() {
       </Sheet>
     );
 
-  const chosen = r.commands.length - off.size;
+  const polkit = r.via === "polkit";
+  const ticked = r.commands.map((_, i) => i).filter((i) => !off.has(i));
+  const rootTicked = polkit || ticked.some((i) => r.commands[i]?.as !== "user");
+  const rootCount = r.commands.filter((c) => c.as !== "user").length;
+  const anyRoot = polkit || rootCount > 0;
+  // Open for an answer here: nobody's answering, or a password was wrong.
+  const open = r.state === "waiting" || r.state === "wrong";
   const left = r.at + EXPIRES_MS - now;
+
+  const respond = async (approve: boolean, pw: string | null) => {
+    if (!client) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await client.root.respond.mutate({ id: r.id, approve, password: pw, allow: ticked });
+    } catch (e) {
+      setError(errorText(e));
+      sent.current = null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const run = async () => {
+    if (!rootTicked) {
+      sent.current = { saved: false, typed: null };
+      return respond(true, null);
+    }
+    if (mode === "saved" && vaultBox && laptop) {
+      let saved: string | null = null;
+      try {
+        saved = await LaptopPasswords.get(vaultBox, laptop.key);
+      } catch {
+        return; // backed out of the fingerprint
+      }
+      if (!saved) {
+        setMode("type");
+        setError(`No password kept for ${name} yet: type it once.`);
+        return;
+      }
+      sent.current = { saved: true, typed: null };
+      await respond(true, saved);
+      saved = null;
+      return;
+    }
+    if (!password) return;
+    sent.current = { saved: false, typed: password };
+    const pw = password;
+    setPassword("");
+    await respond(true, pw);
+  };
+
+  const title = polkit
+    ? `${r.requester} wants admin rights`
+    : rootCount
+      ? `${r.requester} wants root`
+      : `${r.requester} wants to run ${r.commands.length === 1 ? "a command" : "commands"}`;
+  const glyph: { icon: IconName; color: string } = anyRoot
+    ? { icon: "shield", color: k.rose }
+    : { icon: "term", color: k.steel };
+  const n = ticked.length;
+
   return (
     <Sheet>
-      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, marginBottom: 14 }}>
-        <Glyph name="shield" color={k.rose} size={42} radius={13} />
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, marginBottom: 10 }}>
+        <Glyph name={glyph.icon} color={glyph.color} size={42} radius={13} />
         <View style={{ flex: 1 }}>
-          <Txt
-            display
-            w="700"
-            size={24}
-            style={{ letterSpacing: -0.48, marginTop: 2, marginBottom: 4 }}
-          >
-            {r.requester} wants root
+          <Txt display w="700" size={23} style={{ letterSpacing: -0.46, marginTop: 2 }}>
+            {title}
           </Txt>
-          <Txt size={13} color={k.sub}>
-            On {name}, through {r.via === "polkit" ? "pramana" : "dvarapala"}.{" "}
-            <Txt size={13} color={left < 60_000 ? k.rose : k.sub}>
-              {clock(left)} left.
-            </Txt>
+          <Txt size={12.5} color={k.sub} style={{ marginTop: 3 }}>
+            On {name}, through {polkit ? "pramana" : "dvarapala"}
+            {open || r.state === "checking" ? (
+              <Txt size={12.5} color={left < 60_000 ? k.rose : k.sub}>
+                {" "}
+                · {clock(left)} left
+              </Txt>
+            ) : null}
           </Txt>
         </View>
       </View>
       {r.reason ? (
-        <Txt size={16} style={{ lineHeight: 24, marginBottom: 6 }}>
+        <Txt size={15} style={{ lineHeight: 22, marginBottom: 8 }}>
           “{r.reason}”
         </Txt>
       ) : null}
-      <Txt size={13} color={k.sub} style={{ marginBottom: 14 }}>
-        Also open on the laptop. The first answer counts.
-      </Txt>
 
-      <List inset={0}>
-        {r.commands.map((cmd, i) => {
-          const on = !off.has(i);
-          const set = (v: boolean) => {
-            const next = new Set(off);
-            if (v) next.delete(i);
-            else next.add(i);
-            setOff(next);
-          };
-          return (
-            <View
-              key={`${cmd.cmd}\u0000${cmd.why}`}
-              style={{
-                flexDirection: "row",
-                alignItems: "flex-start",
-                gap: 12,
-                paddingVertical: 14,
-                paddingHorizontal: 16,
-              }}
+      <State r={r} name={name} />
+
+      {(["root", "user"] as const).map((as) => {
+        const list = r.commands.map((c, i) => ({ c, i })).filter(({ c }) => c.as === as);
+        if (!list.length) return null;
+        return (
+          <View key={as}>
+            <Txt
+              size={11}
+              w="600"
+              color={as === "root" ? k.rose : k.steel}
+              style={{ letterSpacing: 0.8, marginTop: 14, marginBottom: 2, marginLeft: 2 }}
             >
-              <Toggle on={on} onChange={set} label={`Run: ${cmd.why || cmd.cmd}`} />
-              <View style={{ flex: 1 }}>
-                <Txt w="600" style={{ marginBottom: 4 }}>
-                  {cmd.why || "No reason given"}
-                </Txt>
-                <Txt mono size={12.5} color={on ? k.rose : k.mute}>
-                  {cmd.cmd}
-                </Txt>
+              {as === "root" ? (polkit ? "ADMIN RIGHTS" : "AS ROOT · RUN FROM /") : "AS YOU"}
+            </Txt>
+            {list.map(({ c, i }) => {
+              const res = r.results[i];
+              // Once answered, the ticks shown are what runs (whoever answered).
+              const on = r.state === "running" ? res?.state !== "skipped" : !off.has(i);
+              return (
+                <View
+                  key={`${i}\u0000${c.cmd}`}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "flex-start",
+                    gap: 12,
+                    borderWidth: 1,
+                    borderColor: k.line,
+                    borderRadius: 16,
+                    paddingVertical: 11,
+                    paddingHorizontal: 13,
+                    marginTop: 7,
+                    opacity: on ? 1 : 0.5,
+                  }}
+                >
+                  <Toggle
+                    on={on}
+                    disabled={!open || busy}
+                    onChange={(v) => {
+                      const next = new Set(off);
+                      if (v) next.delete(i);
+                      else next.add(i);
+                      setOff(next);
+                    }}
+                    label={`Run: ${c.why || c.cmd}`}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Txt w="600" size={14.5}>
+                      {c.why || "No reason given"}
+                    </Txt>
+                    <Txt
+                      mono
+                      size={12}
+                      color={as === "root" ? k.rose : k.text}
+                      style={{ marginTop: 4, lineHeight: 17 }}
+                    >
+                      {c.cmd}
+                    </Txt>
+                    {c.cwd ? (
+                      <Txt size={11.5} color={k.mute} style={{ marginTop: 3 }}>
+                        in {c.cwd}
+                      </Txt>
+                    ) : null}
+                  </View>
+                  {res ? <Mark state={res.state} exit={res.exit} /> : null}
+                </View>
+              );
+            })}
+          </View>
+        );
+      })}
+
+      {open ? (
+        <>
+          {rootTicked && mode === "type" ? (
+            <>
+              <Txt size={13} color={k.sub} style={{ marginTop: 16 }}>
+                {name}'s password (your sudo password there)
+              </Txt>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 10,
+                  borderWidth: 1,
+                  borderColor: r.state === "wrong" ? `${k.rose}99` : k.line2,
+                  borderRadius: 14,
+                  paddingHorizontal: 14,
+                  height: 50,
+                  marginTop: 8,
+                }}
+              >
+                <Icon name="lock" color={k.text} />
+                <TextInput
+                  value={password}
+                  onChangeText={setPassword}
+                  onSubmitEditing={() => void run()}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  placeholder="sudo password"
+                  placeholderTextColor={k.mute}
+                  accessibilityLabel={`${name}'s sudo password`}
+                  style={{
+                    flex: 1,
+                    color: k.text,
+                    fontFamily: font.body,
+                    fontSize: 16,
+                    padding: 0,
+                    letterSpacing: password ? 3 : 0,
+                  }}
+                />
               </View>
-            </View>
-          );
-        })}
-      </List>
-
-      <Txt size={13} color={k.sub} style={{ marginTop: 16 }}>
-        {name}'s password
-      </Txt>
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 10,
-          backgroundColor: k.ink,
-          borderWidth: 1,
-          borderColor: r.state === "wrong" ? `${k.rose}99` : k.line2,
-          borderRadius: 14,
-          paddingHorizontal: 14,
-          height: 50,
-          marginTop: 8,
-        }}
-      >
-        <Icon name="lock" color={k.text} />
-        <TextInput
-          value={password}
-          onChangeText={setPassword}
-          secureTextEntry
-          autoCapitalize="none"
-          autoCorrect={false}
-          placeholder="sudo password"
-          placeholderTextColor={k.mute}
-          accessibilityLabel={`${name}'s sudo password`}
-          style={{
-            flex: 1,
-            color: k.text,
-            fontFamily: font.body,
-            fontSize: 16,
-            padding: 0,
-            letterSpacing: password ? 3 : 0,
-          }}
-        />
-      </View>
-      {r.state === "wrong" ? (
-        <Txt size={13} color={k.rose} style={{ marginTop: 8 }}>
-          Wrong password, attempt {r.attempts} of {ATTEMPTS}
+              {vaultBox ? (
+                <View
+                  style={{ flexDirection: "row", alignItems: "center", gap: 12, marginTop: 12 }}
+                >
+                  <Toggle on={keep} onChange={setKeep} label="Keep it behind the fingerprint" />
+                  <Txt size={13.5} style={{ flex: 1 }}>
+                    Keep it on this phone, behind your fingerprint
+                  </Txt>
+                </View>
+              ) : null}
+            </>
+          ) : rootTicked ? (
+            <Txt size={13} color={k.sub} style={{ marginTop: 16, lineHeight: 19 }}>
+              Your fingerprint sends {name}'s password, kept on this phone behind it (the same one
+              Unlock uses).
+            </Txt>
+          ) : null}
+          {r.state === "wrong" && !error ? (
+            <Txt size={13} color={k.rose} style={{ marginTop: 8 }}>
+              Wrong password{r.by === "laptop" ? ` typed on ${name}` : ""} · attempt {r.attempts} of{" "}
+              {ATTEMPTS}
+            </Txt>
+          ) : null}
+          {error ? (
+            <Txt size={13} color={k.rose} style={{ marginTop: 8, lineHeight: 19 }}>
+              {error}
+            </Txt>
+          ) : null}
+          <Btn
+            label={`${rootTicked && mode === "saved" ? "Use fingerprint: " : ""}Run ${n} command${n === 1 ? "" : "s"}${rootTicked ? "" : " as you"}`}
+            kind={rootTicked ? "danger" : "solid"}
+            onPress={() => void run()}
+            disabled={!n || !client || (rootTicked && mode === "type" && !password)}
+            busy={busy}
+          />
+          <Btn label="Deny" onPress={() => void respond(false, null)} disabled={busy || !client} />
+          {mode === "saved" && rootTicked ? (
+            <Btn label="Type the password instead" onPress={() => setMode("type")} />
+          ) : null}
+        </>
+      ) : r.state === "checking" && r.by === "phone" ? (
+        <Txt size={13} color={k.amber} style={{ marginTop: 14 }}>
+          Checking the password on {name}…
         </Txt>
       ) : null}
-      {r.state === "checking" ? (
-        <Txt size={13} color={k.amber} style={{ marginTop: 8 }}>
-          Checking the password on the laptop…
-        </Txt>
-      ) : null}
-      {error ? (
-        <Txt size={13} color={k.rose} style={{ marginTop: 8 }}>
-          {error}
-        </Txt>
-      ) : null}
-
-      <Btn
-        label={`Run ${chosen} command${chosen === 1 ? "" : "s"} as root`}
-        kind="danger"
-        onPress={() => void answer(true)}
-        disabled={!password || chosen === 0 || r.state === "checking"}
-        busy={busy}
-      />
-      <Btn label="Deny" onPress={() => void answer(false)} disabled={busy} />
     </Sheet>
+  );
+}
+
+/** Where it stands, when someone answered (here or on the laptop). */
+function State({ r, name }: { r: RootRequest; name: string }) {
+  const card = (color: string, title: string, sub: string, icon: IconName) => (
+    <View
+      style={{
+        flexDirection: "row",
+        gap: 10,
+        alignItems: "center",
+        borderWidth: 1,
+        borderColor: `${color}8c`,
+        borderRadius: 16,
+        padding: 12,
+        marginTop: 4,
+      }}
+    >
+      <Icon name={icon} size={20} color={color} />
+      <View style={{ flex: 1 }}>
+        <Txt w="600" size={14}>
+          {title}
+        </Txt>
+        <Txt size={12.5} color={k.sub} style={{ marginTop: 2 }}>
+          {sub}
+        </Txt>
+      </View>
+    </View>
+  );
+  if (r.state === "checking" && r.by === "laptop")
+    return card(
+      k.amber,
+      `Being answered on ${name}`,
+      "Checking the password typed there…",
+      "laptop",
+    );
+  if (r.state === "running") {
+    const done = r.results.filter((x) => x.state === "ok" || x.state === "failed").length;
+    const all = r.results.filter((x) => x.state !== "skipped").length;
+    const failed = r.results.some((x) => x.state === "failed");
+    return card(
+      failed ? k.rose : k.sage,
+      r.by === "laptop" ? `Answered on ${name}` : `You answered · running on ${name}`,
+      failed ? "A command failed; the rest are skipped" : `${done} of ${all} done`,
+      r.by === "laptop" ? "laptop" : "check",
+    );
+  }
+  if (r.state === "waiting")
+    return (
+      <Txt size={12.5} color={k.sub} style={{ marginBottom: 2 }}>
+        Also open on {name}. The first answer counts.
+      </Txt>
+    );
+  return null;
+}
+
+function Mark({ state, exit }: { state: string; exit: number | null }) {
+  if (state === "running") return <Glyph name="spin" color={k.sage} size={22} radius={11} />;
+  const [text, color] =
+    state === "ok"
+      ? ["✓ 0", k.sage]
+      : state === "failed"
+        ? [`✕ ${exit ?? ""}`, k.rose]
+        : state === "skipped"
+          ? ["skipped", k.mute]
+          : ["○", k.mute];
+  return (
+    <Txt size={12} w="600" color={color} style={{ alignSelf: "center" }}>
+      {text}
+    </Txt>
   );
 }

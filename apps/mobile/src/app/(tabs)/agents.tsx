@@ -1,26 +1,33 @@
 /**
- * Agents, by what they need from you: root first, then Asks you (answer
- * right here), Working, Finished (new until you've looked), Idle. Every row
- * opens its session.
+ * Agents as tiles, like Home (2026-11-30, ~/Documents/mockups/ekatva-agents-grid.html
+ * A1 with ~/Documents/mockups/ekatva-usage-tile.html option 1): root requests
+ * first, a question as a wide amber tile (answer right there), the Claude
+ * account as twin rings, then each session a square, two to a row: working,
+ * finished (new until you've looked), idle. A round + above the tab bar
+ * starts a new session; it tucks away while you scroll down.
  */
 
 import type { AgentSession } from "@ekatva/protocol";
 import { router } from "expo-router";
+import { useRef, useState } from "react";
 import { View } from "react-native";
-import { stateOf } from "../../ui/agent-blocks";
-import { Asks, Avatar, ago, base, left, nameOf, Spin, useNow } from "../../ui/agents/parts";
+import { UsageTile } from "../../ui/agents/accounts";
+import { Asks, useNow } from "../../ui/agents/parts";
 import { agentRoute } from "../../ui/agents/route";
+import { NewSessionButton, QuestionTile, SessionTile } from "../../ui/agents/tiles";
 import { errorText } from "../../ui/errors";
 import { Icon } from "../../ui/icon";
-import { Btn, H2, Item, List, Page, Pill, Txt, toast } from "../../ui/lac";
+import { H2, Page, Txt, toast } from "../../ui/lac";
+import { rootSub, rootTitle } from "../../ui/root-words";
 import { useUnseen } from "../../ui/seen";
-import { useApp, useLink, usePoll } from "../../ui/state";
+import { useApp, useLaptop, useLink, usePoll } from "../../ui/state";
 import { k } from "../../ui/theme";
 
 const short = (s: string) => (s.length > 18 ? `${s.slice(0, 16)}…` : s);
 
 export default function Agents() {
   const { session } = useApp();
+  const laptop = useLaptop();
   const link = useLink();
   const client = link.status === "online" ? session?.link.client : null;
   const { data, error } = usePoll(() => client?.agents.list.query() ?? null, [client], 2000, {
@@ -34,6 +41,28 @@ export default function Agents() {
     { key: "root.pending" },
   );
   const now = useNow();
+  // Claude accounts (vesha): quietly nothing when not granted or not installed.
+  const accounts = usePoll(
+    () => client?.accounts.get.query({ fresh: false }).catch(() => null) ?? null,
+    [client],
+    60_000,
+    { key: "accounts.get" },
+  );
+  const [switching, setSwitching] = useState(false);
+  const switchTo = (name: string) => {
+    if (!client) return;
+    setSwitching(true);
+    client.accounts.use
+      .mutate({ name })
+      .then(
+        () => {
+          toast(`Claude now uses ${name}`);
+          accounts.reload();
+        },
+        (e: unknown) => toast(errorText(e)),
+      )
+      .finally(() => setSwitching(false));
+  };
   const list = data ?? [];
   const unseen = useUnseen(session?.platform.kv ?? null);
   const asks = list.filter((a) => a.question);
@@ -52,48 +81,38 @@ export default function Agents() {
     );
   };
 
-  const row = (a: AgentSession) => {
-    const st = stateOf(a);
-    const wait = a.queued ? `, ${a.queued} queued` : "";
-    const sub = a.question
-      ? `In ${base(a.project)}, asked ${ago(a.since)} ago`
-      : a.state === "working"
-        ? `${a.activity || "Working"}${wait}`
-        : a.state === "done"
-          ? a.activity || `Finished ${ago(a.since)} ago`
-          : `In ${base(a.project)}, idle ${ago(a.since)}`;
-    const fresh = unseen(a);
-    return (
-      <Item
-        key={a.id}
-        glyph={<Avatar a={a} />}
-        title={nameOf(a)}
-        sub={
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginTop: 2 }}>
-            {a.state === "working" && !a.question ? <Spin /> : null}
-            <Txt size={13} color={k.sub} lines={1} style={{ flex: 1 }}>
-              {sub}
-            </Txt>
-          </View>
-        }
-        right={
-          fresh ? (
-            <View
-              accessibilityLabel="new"
-              style={{ width: 8, height: 8, borderRadius: 99, backgroundColor: k.brass }}
-            />
-          ) : undefined
-        }
-        chev
-        label={`${nameOf(a)}, ${st.says}${fresh ? ", new" : ""}, in ${base(a.project)}`}
-        onPress={() => open(a)}
-        style={{ paddingVertical: 14 }}
-      />
-    );
+  // The + tucks away while you scroll down, and comes back when you scroll up.
+  const [tucked, setTucked] = useState(false);
+  const lastY = useRef(0);
+  const onScroll = (y: number) => {
+    const down = y > lastY.current + 4 && y > 40;
+    const up = y < lastY.current - 4 || y <= 40;
+    lastY.current = y;
+    if (down && !tucked) setTucked(true);
+    else if (up && tucked) setTucked(false);
   };
 
+  const sessions = [...working, ...done, ...idle];
+  const pairs: AgentSession[][] = [];
+  for (let i = 0; i < sessions.length; i += 2) pairs.push(sessions.slice(i, i + 2));
+
   return (
-    <Page title="Agents">
+    <Page
+      title="Agents"
+      right={
+        list.length ? (
+          <Txt size={13} color={k.sub}>
+            {list.length === 1 ? "1 session" : `${list.length} sessions`}
+          </Txt>
+        ) : undefined
+      }
+      onScroll={onScroll}
+      over={
+        client ? (
+          <NewSessionButton hidden={tucked} onPress={() => router.push("/new-session")} />
+        ) : null
+      }
+    >
       {!client ? (
         <Quiet
           icon="offline"
@@ -111,59 +130,40 @@ export default function Agents() {
         <Asks
           key={r.id}
           tone="rose"
-          title={`${r.requester} wants root`}
-          sub={`${r.commands.length} command${r.commands.length === 1 ? "" : "s"}, ${left(r.at, now)} left`}
-          action="Review"
+          title={rootTitle(r)}
+          sub={rootSub(r, now, laptop?.name ?? "the laptop")}
+          action={r.state === "running" ? "Watch" : "Review"}
           onPress={() => router.push({ pathname: "/root/[id]", params: { id: r.id } })}
           style={{ marginBottom: 10 }}
         />
       ))}
 
-      {asks.length ? (
+      {asks.map((a) => (
+        <QuestionTile
+          key={a.id}
+          a={a}
+          onOpen={() => open(a)}
+          onAnswer={(key, label) => answer(a, key, label)}
+        />
+      ))}
+
+      {accounts.data ? (
+        <UsageTile s={accounts.data} now={now} onUse={switchTo} busy={switching} />
+      ) : null}
+
+      {pairs.length ? (
         <>
-          <H2 style={{ marginTop: 6 }}>Asks you</H2>
-          <List inset={66}>
-            {asks.map((a) => (
-              <View key={a.id}>
-                {row(a)}
-                <View
-                  style={{ paddingTop: 4, paddingRight: 16, paddingBottom: 16, paddingLeft: 66 }}
-                >
-                  <Txt size={14.5} style={{ lineHeight: 21, marginBottom: 10 }}>
-                    {a.question?.text}
-                  </Txt>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                    {(a.question?.options ?? []).slice(0, 3).map((o, i) => (
-                      <Pill
-                        key={o.key}
-                        label={short(o.label)}
-                        tone={i ? "ghost" : "amber"}
-                        onPress={() => answer(a, o.key, o.label)}
-                      />
-                    ))}
-                  </View>
-                </View>
+          {asks.length || accounts.data ? <H2 style={{ marginTop: 6 }}>Sessions</H2> : null}
+          <View style={{ gap: 10 }}>
+            {pairs.map((p) => (
+              <View key={p.map((a) => a.id).join("+")} style={{ flexDirection: "row", gap: 10 }}>
+                {p.map((a) => (
+                  <SessionTile key={a.id} a={a} fresh={unseen(a)} onPress={() => open(a)} />
+                ))}
+                {p.length === 1 ? <View style={{ flex: 1 }} /> : null}
               </View>
             ))}
-          </List>
-        </>
-      ) : null}
-      {working.length ? (
-        <>
-          <H2>Working</H2>
-          <List inset={66}>{working.map(row)}</List>
-        </>
-      ) : null}
-      {done.length ? (
-        <>
-          <H2>Finished</H2>
-          <List inset={66}>{done.map(row)}</List>
-        </>
-      ) : null}
-      {idle.length ? (
-        <>
-          <H2>Idle</H2>
-          <List inset={66}>{idle.map(row)}</List>
+          </View>
         </>
       ) : null}
 
@@ -171,14 +171,7 @@ export default function Agents() {
         <Quiet
           icon="agents"
           title="No agent sessions"
-          detail="Claude Code, Codex, Aider or Gemini running in tmux show up here."
-        />
-      ) : null}
-      {client ? (
-        <Btn
-          label="New session"
-          onPress={() => router.push("/new-session")}
-          style={{ marginTop: 22 }}
+          detail="Claude Code, Codex, Aider or Gemini running in tmux show up here. Tap + to start one."
         />
       ) : null}
     </Page>

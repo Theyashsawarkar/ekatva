@@ -4,7 +4,7 @@
  */
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
   CAPABILITIES,
@@ -47,6 +47,14 @@ const HELP = `ekatva ${VERSION}: your phone and your laptop as one device
                                   the laptop's light or dark mode: show it, or switch it
   ekatva phone appearance [light|dark]
                                   the same for the connected phone
+  ekatva phone install APK [--from NAME]
+                                  install (or update) an app on the phone: a new one asks
+                                  you there, an update of one ekatva installed doesn't
+  ekatva phone apps               the apps installed through ekatva
+  ekatva phone open|uninstall PACKAGE
+                                  open one, or uninstall it (you confirm on the phone)
+  ekatva phone logs PACKAGE [--lines N] [--crashes]
+                                  its log lines on the phone (for debugging it)
   ekatva jyoti [shanta|akhanda|nandadipa] [--for MIN]
                                   keep the laptop awake: akhanda (no lock or sleep), nandadipa
                                   (also with the lid closed); shanta: at rest, as usual
@@ -73,11 +81,11 @@ Capabilities: ${Object.keys(CAPABILITIES)
   .filter((c) => c !== "admin")
   .join(", ")}`;
 
-function client() {
+function client(waitMs = 15_000) {
   if (!existsSync(socketPath()))
     fail("the ekatva service isn't running (systemctl --user start ekatva)");
   // A stuck service shouldn't hang the shell.
-  setTimeout(() => fail("the ekatva service didn't answer"), 15_000).unref();
+  setTimeout(() => fail("the ekatva service didn't answer"), waitMs).unref();
   const ws = createWSClient({
     url: `ws+unix://${socketPath()}:/`,
     WebSocket: WebSocket as never,
@@ -328,6 +336,10 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
   if (cmd === "daemon") {
+    // Its own name in ps and /proc (not "node-MainThread"): a low-memory killer
+    // that goes for Node dev jobs first (earlyoom --prefer node.*) can tell
+    // the always-on service apart, and avoid it.
+    process.title = "ekatva-daemon";
     const config = loadConfig();
     const { key, where } = await loadIdentity(dirs.state(), (m) => console.error(m));
     const notify = (title: string, body: string, urgent?: boolean, open?: string) => {
@@ -390,7 +402,9 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
 
-  const { api, close } = client();
+  // Installing or uninstalling on the phone waits for your answer there (Android asks).
+  const waits = cmd === "phone" && (rest[0] === "install" || rest[0] === "uninstall");
+  const { api, close } = client(waits ? 11 * 60_000 : 15_000);
   const flag = (name: string) => {
     const i = rest.indexOf(name);
     return i >= 0 ? rest.splice(i, 2)[1] : undefined;
@@ -500,9 +514,91 @@ async function main(argv: string[]): Promise<void> {
         break;
       }
       case "phone": {
+        const sub = rest[0];
+        const usage =
+          "usage: ekatva phone install APK | apps | open PACKAGE | uninstall PACKAGE | logs PACKAGE [--lines N] [--crashes] | appearance [light|dark]";
+        if (sub === "install") {
+          const file = rest[1];
+          if (!file) fail(usage);
+          const path = resolve(file as string);
+          process.stdout.write(`sending ${basename(path)} to the phone…\n`);
+          const r = (await api.admin.installApk.mutate({
+            key: null,
+            path,
+            from: flag("--from") ?? null,
+          })) as {
+            outcome: string;
+            label: string;
+            versionName: string;
+            message: string | null;
+            apk: { package: string };
+          };
+          const line: Record<string, string> = {
+            installed: `installed ${r.label} ${r.versionName} (${r.apk.package})`,
+            updated: `updated ${r.label} to ${r.versionName}`,
+            reinstalled: `reinstalled ${r.label} ${r.versionName}`,
+            cancelled: `${r.label}: you said no on the phone`,
+            refused: `didn't install ${r.label}: ${r.message}`,
+            failed: `couldn't install ${r.label}: ${r.message}`,
+          };
+          process.stdout.write(`${line[r.outcome] ?? r.outcome}\n`);
+          if (!["installed", "updated", "reinstalled"].includes(r.outcome)) process.exitCode = 1;
+          break;
+        }
+        if (sub === "apps") {
+          const list = (await api.admin.phone.query.query({
+            key: null,
+            path: "packages.list",
+          })) as {
+            package: string;
+            label: string;
+            versionName: string;
+            from: string;
+            updatedAt: number;
+            present: boolean;
+          }[];
+          if (!list.length) process.stdout.write("No apps installed through ekatva yet.\n");
+          for (const a of list)
+            process.stdout.write(
+              `${a.label.padEnd(22)} ${a.versionName.padEnd(10)} ${a.package.padEnd(38)} ${a.present ? when(a.updatedAt) : "not on the phone any more"} · ${a.from}\n`,
+            );
+          break;
+        }
+        if (sub === "open" || sub === "uninstall") {
+          const pkg = rest[1];
+          if (!pkg) fail(usage);
+          const r = (await api.admin.phone.mutate.mutate({
+            key: null,
+            path: `packages.${sub}`,
+            input: sub === "open" ? { package: pkg } : { package: pkg, from: null },
+          })) as { outcome?: string; label?: string; message?: string | null } | null;
+          process.stdout.write(
+            sub === "open"
+              ? `opened ${pkg} on the phone\n`
+              : r?.outcome === "uninstalled"
+                ? `uninstalled ${r.label}\n`
+                : `${r?.label ?? pkg}: ${r?.message ?? r?.outcome}\n`,
+          );
+          break;
+        }
+        if (sub === "logs") {
+          const pkg = rest[1];
+          if (!pkg) fail(usage);
+          const r = (await api.admin.phone.query.query({
+            key: null,
+            path: "packages.logs",
+            input: {
+              package: pkg,
+              lines: Number(flag("--lines") ?? 500),
+              crashes: rest.includes("--crashes"),
+            },
+          })) as { text: string; complete: boolean; hint: string | null };
+          process.stdout.write(`${r.text}\n`);
+          if (!r.complete && r.hint) process.stderr.write(`note: ${r.hint}\n`);
+          break;
+        }
         const want = rest[1];
-        if (rest[0] !== "appearance" || (want && !["light", "dark"].includes(want)))
-          fail("usage: ekatva phone appearance [light|dark]");
+        if (sub !== "appearance" || (want && !["light", "dark"].includes(want))) fail(usage);
         const a = (await (want
           ? api.admin.phone.mutate.mutate({
               key: null,

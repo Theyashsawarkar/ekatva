@@ -412,7 +412,7 @@ describe.skipIf(!dist)("socket activation", () => {
     const a = session(sock, hello("nu"));
     expect(JSON.parse(await a.line(0))).toEqual({ pranali: 1, ok: true });
     await a.init();
-    expect(((await a.call("tools/list")).result?.tools ?? []) as unknown[]).toHaveLength(17);
+    expect(((await a.call("tools/list")).result?.tools ?? []) as unknown[]).toHaveLength(22);
     a.s.end();
     await a.ended;
     p.kill("SIGTERM");

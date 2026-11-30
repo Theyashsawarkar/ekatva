@@ -81,6 +81,8 @@ export function phoneServices(
   share: ShareService,
   /** The phone's Vayu apps (core/apps.ts); none: the laptop is told there are none. */
   apps: PhoneServices["apps"] = noApps,
+  /** Apps from the laptop (core/packages.ts); none: the laptop is told it needs a newer build. */
+  packages: PhoneServices["packages"] | null = null,
 ): PhoneServices {
   const setAppearance = async (mode: AppearanceMode): Promise<Done<Appearance>> => {
     if (!device.appearance) return notYet("Switching light and dark");
@@ -117,8 +119,19 @@ export function phoneServices(
     throw new TRPCError({ code: "BAD_REQUEST", message: `don't know how to undo ${u.kind}` });
   };
 
+  const noPackages: PhoneServices["packages"] = {
+    list: async () => [],
+    begin: async () => notYet("Installing apps"),
+    put: async () => notYet("Installing apps"),
+    finish: async () => notYet("Installing apps"),
+    install: async () => notYet("Installing apps"),
+    uninstall: async () => notYet("Uninstalling apps"),
+    open: async () => notYet("Opening apps"),
+    logs: async () => notYet("Reading apps' logs"),
+  };
   return {
     apps,
+    packages: packages ?? noPackages,
     async status(): Promise<PhoneStatus> {
       const [battery, signal, locked] = await Promise.all([
         device.battery(),

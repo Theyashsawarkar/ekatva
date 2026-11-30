@@ -89,7 +89,7 @@ describe("root approvals from the phone", () => {
     await until(() => w.got.length === 1);
     expect(w.got[0]).toEqual({ t: "answer", approve: true, allow: [0], password: "hunter2!" });
     const [entry] = await journal.since(0);
-    expect(entry?.summary).toBe("Approved 1 of 2 root commands for claude");
+    expect(entry?.summary).toBe("Approved 1 of 2 commands for claude");
     expect(JSON.stringify(entry)).not.toContain("hunter2");
 
     // Wrong password: the phone sees it, and can try again.
@@ -141,5 +141,146 @@ describe("root approvals from the phone", () => {
 
   it("the socket is yours alone", async () => {
     expect((await fs.stat(join(dir, "root.sock"))).mode & 0o777).toBe(0o600);
+  });
+
+  it("follows the race: the laptop answers first, the phone watches it run", async () => {
+    const w = await window({
+      id: "r9",
+      via: "anumati",
+      requester: "claude",
+      reason: "postgres",
+      commands: [
+        { cmd: "pacman -S postgresql", why: "install", as: "root" },
+        { cmd: "createdb t", why: "db", as: "user", cwd: "/home/u/p" },
+      ],
+    });
+    await until(() => bridge.list().length === 1);
+    const id = bridge.list()[0]?.id ?? "";
+    expect(bridge.list()[0]?.commands).toEqual([
+      { cmd: "pacman -S postgresql", why: "install", as: "root", cwd: null },
+      { cmd: "createdb t", why: "db", as: "user", cwd: "/home/u/p" },
+    ]);
+    // Someone at the laptop types the password: the phone sees where.
+    w.send({ t: "checking", by: "laptop" });
+    await until(() => bridge.list()[0]?.state === "checking");
+    expect(bridge.list()[0]?.by).toBe("laptop");
+    await expect(bridge.respond(id, true, "pw", [0, 1])).rejects.toThrow(/on the laptop/);
+    // It won: the phone follows each command.
+    w.send({ t: "answered", by: "laptop", allow: [0] });
+    await until(() => bridge.list()[0]?.state === "running");
+    expect(bridge.list()[0]?.results).toEqual([
+      { state: "waiting", exit: null },
+      { state: "skipped", exit: null },
+    ]);
+    w.send({ t: "ran", index: 0, state: "ok", exit: 0 });
+    await until(() => bridge.list()[0]?.results[0]?.state === "ok");
+    expect(bridge.list()[0]?.results[0]).toEqual({ state: "ok", exit: 0 });
+    await expect(bridge.respond(id, false, null, null)).rejects.toThrow(/already answered/);
+    w.send({ t: "done", status: "completed", by: "laptop" });
+    await until(() => bridge.list().length === 0);
+    expect(w.got).toEqual([]); // the phone never answered
+  });
+
+  it("asks no password for commands that run as you", async () => {
+    const w = await window({
+      id: "r10",
+      via: "anumati",
+      requester: "claude",
+      reason: "push",
+      commands: [
+        { cmd: "git push", why: "push", as: "user", cwd: "/home/u/p" },
+        { cmd: "pacman -Syu", why: "update", as: "root" },
+      ],
+    });
+    await until(() => bridge.list().length === 1);
+    const id = bridge.list()[0]?.id ?? "";
+    await bridge.respond(id, true, null, [0]);
+    await until(() => w.got.length === 1);
+    expect(w.got[0]).toEqual({ t: "answer", approve: true, allow: [0] });
+    expect(bridge.list()[0]).toMatchObject({ state: "checking", by: "phone" });
+    // With the root one ticked too, the password is needed.
+    w.send({ t: "wrong", attempts: 1, by: "phone" });
+    await until(() => bridge.list()[0]?.state === "wrong");
+    await expect(bridge.respond(id, true, null, [0, 1])).rejects.toThrow(/password/);
+  });
+});
+
+describe("an agent's questions (dvarapala's ask_user)", () => {
+  const questions = [
+    {
+      question: "Which fruit?",
+      header: "Fruit",
+      multiSelect: false,
+      options: [
+        { label: "Mango (Recommended)", description: "sweet" },
+        { label: "Guava", description: "" },
+      ],
+    },
+    {
+      question: "Which colours?",
+      header: "Colours",
+      multiSelect: true,
+      options: [{ label: "Saffron" }, { label: "Indigo" }, { label: "Emerald" }],
+    },
+  ];
+
+  it("keeps questions apart from root requests, and sends the phone's answers to the window", async () => {
+    const w = await window({
+      kind: "ask",
+      id: "q1",
+      requester: "Claude Code",
+      reason: "",
+      questions,
+    });
+    await until(() => bridge.listAsks().length === 1);
+    expect(bridge.list()).toEqual([]);
+    const [a] = bridge.listAsks();
+    expect(a?.questions[1]).toMatchObject({ header: "Colours", multi: true });
+    expect(a?.questions[1]?.options[0]).toEqual({ label: "Saffron", description: "" });
+    await expect(
+      bridge.answerAsk(a?.id ?? "", [
+        { picks: [0, 1], text: null },
+        { picks: [0], text: null },
+      ]),
+    ).rejects.toThrow(/pick one/);
+    await expect(bridge.answerAsk(a?.id ?? "", [{ picks: [0], text: null }])).rejects.toThrow(
+      /every question/,
+    );
+    const done = await bridge.answerAsk(a?.id ?? "", [
+      { picks: [0], text: null },
+      { picks: [0, 2], text: "and blue" },
+    ]);
+    expect(done.summary).toBe("Answered Claude Code: Which fruit?");
+    await until(() => w.got.length === 1);
+    expect(w.got[0]).toEqual({
+      t: "answer",
+      answers: [
+        { picks: [0], text: null },
+        { picks: [0, 2], text: "and blue" },
+      ],
+    });
+    expect(bridge.listAsks()).toEqual([]);
+    await expect(bridge.answerAsk(a?.id ?? "", null)).rejects.toThrow(/already answered/);
+  });
+
+  it("goes when it's answered on the laptop, and a dismissal says so", async () => {
+    const w = await window({ kind: "ask", id: "q2", requester: "Codex", questions });
+    await until(() => bridge.listAsks().length === 1);
+    w.send({ t: "done", status: "answered", by: "laptop" });
+    await until(() => bridge.listAsks().length === 0);
+    expect(bridge.listAsks()).toEqual([]);
+
+    const w2 = await window({ kind: "ask", id: "q3", requester: "Codex", questions });
+    await until(() => bridge.listAsks().length === 1);
+    const done = await bridge.answerAsk(bridge.listAsks()[0]?.id ?? "", null);
+    expect(done.summary).toBe("Dismissed Codex's question");
+    await until(() => w2.got.length === 1);
+    expect(w2.got[0]).toEqual({ t: "answer", approve: false });
+  });
+
+  it("drops a question without options", async () => {
+    await window({ kind: "ask", requester: "x", questions: [{ question: "?", options: [] }] });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(bridge.listAsks()).toEqual([]);
   });
 });

@@ -103,6 +103,42 @@ interface Native {
   closeLaptopNotification(id: string): void;
   /** Reloads the app's JS in place (the phone switched light or dark). */
   reloadApp(): void;
+  /** A PDF (a file: uri): its pages and each page's size in points. */
+  pdfInfo(uri: string): Promise<{ pages: number; sizes: { width: number; height: number }[] }>;
+  /** Page `index` drawn `width` pixels wide, on white: a file: uri to its PNG. */
+  pdfPage(uri: string, index: number, width: number): Promise<string>;
+  /** Lets go of the open PDF. */
+  pdfClose(): void;
+  /** Saves a cached file where the phone keeps such things (Pictures/ekatva for a picture, else Download/ekatva): where it went. */
+  saveToPhone(uri: string, name: string, mime: string): Promise<string>;
+  /** Apps from the laptop (Installer.kt). */
+  apkInfo(path: string): Promise<{
+    package: string;
+    label: string;
+    versionName: string;
+    versionCode: number;
+    cert: string;
+  }>;
+  appInstalled(pkg: string): { versionName: string; versionCode: number; cert: string } | null;
+  installApk(
+    path: string,
+    label: string,
+  ): Promise<{ ok: boolean; cancelled: boolean; message: string }>;
+  uninstallApp(
+    pkg: string,
+    label: string,
+  ): Promise<{ ok: boolean; cancelled: boolean; message: string }>;
+  openApp(pkg: string): Promise<void>;
+  appLogs(
+    pkg: string,
+    lines: number,
+    crashes: boolean,
+  ): Promise<{ text: string; complete: boolean }>;
+  packageName(): string;
+  /** Whether an app (one this app names in its manifest) is on the phone. */
+  installed(pkg: string): boolean;
+  /** Opens a file (a file: uri in the cache) with that app, which may read it. */
+  openIn(uri: string, mime: string, pkg: string): Promise<void>;
   /** The vault (VaultKey.kt): sealed text behind the fingerprint or the screen lock. */
   vaultExists(): boolean;
   vaultWipe(): void;

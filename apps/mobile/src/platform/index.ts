@@ -23,6 +23,7 @@ import type { Fs, FsStat } from "../core/files";
 import type { KV } from "../core/kv";
 import type { Opener } from "../core/link";
 import type { Lines } from "../core/logStore";
+import type { PackageHost } from "../core/packages";
 import type { DeviceApi } from "../core/services";
 import type { Platform } from "../core/session";
 import type { ShareHost } from "../core/share";
@@ -292,6 +293,43 @@ async function shareDir(): Promise<string> {
   return root === "/storage/emulated/0" ? `${root}/Download/ekatva` : `${root}/From laptop`;
 }
 
+/** Apps from the laptop (core/packages.ts → Installer.kt). */
+const plainPath = (u: string) =>
+  decodeURIComponent(u.replace(/^file:\/\//, "")).replace(/\/+$/, "");
+let packageNote = 0;
+const packageHost: PackageHost | undefined = native
+  ? {
+      self: native.packageName(),
+      dir: async () => `${plainPath(Paths.cache.uri)}/apks`,
+      apkInfo: (path) => (native as NonNullable<typeof native>).apkInfo(path),
+      installed: async (pkg) => (native as NonNullable<typeof native>).appInstalled(pkg),
+      install: async (path) => {
+        const n = native as NonNullable<typeof native>;
+        const info = await n.apkInfo(path).catch(() => null);
+        return n.installApk(path, info?.label ?? "an app");
+      },
+      uninstall: async (pkg) => (native as NonNullable<typeof native>).uninstallApp(pkg, pkg),
+      open: (pkg) => (native as NonNullable<typeof native>).openApp(pkg),
+      logs: (pkg, lines, crashes) =>
+        (native as NonNullable<typeof native>).appLogs(pkg, lines, crashes),
+      notify(title, text) {
+        try {
+          native?.showLaptopNotification(
+            `app-${packageNote++}`,
+            "ekatva",
+            title,
+            text,
+            null,
+            null,
+            1,
+          );
+        } catch {
+          // a note, not the install
+        }
+      },
+    }
+  : undefined;
+
 let shareNote = 0;
 const shareHost: ShareHost = {
   dir: shareDir,
@@ -447,6 +485,7 @@ export function platform(onAlert: (m: string) => void): Platform {
     },
     onAlert,
     shareHost,
+    ...(packageHost ? { packages: packageHost } : {}),
     ...(box ? { box } : {}),
     ntfy: new Ntfy(),
     ...(beacons ? { beacons } : {}),

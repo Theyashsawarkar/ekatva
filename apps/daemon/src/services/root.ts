@@ -7,8 +7,24 @@
  *
  *   window → ekatva   {"t":"request","v":1,"id","via","requester","reason","commands":[{cmd,why}]}
  *   ekatva → window   {"t":"answer","approve":true,"allow":[0,2],"password":"…"}
- *   window → ekatva   {"t":"wrong","attempts":1}     the password was wrong
- *   window → ekatva   {"t":"done","status":"completed"}   answered (here or on the phone)
+ *   window → ekatva   {"t":"checking","by":"laptop"}  a password is being checked (by: where it was typed)
+ *   window → ekatva   {"t":"wrong","attempts":1,"by":"phone"}   the password was wrong
+ *   window → ekatva   {"t":"answered","by":"laptop","allow":[0,2]}   the first answer won: it runs
+ *   window → ekatva   {"t":"ran","index":0,"state":"ok","exit":0}   one command's result
+ *   window → ekatva   {"t":"done","status":"completed","by":"phone"}   it ended (here or on the phone)
+ *
+ * An agent's questions (dvarapala's ask_user) come the same way, kept apart
+ * (they need no root, and the agents capability answers them):
+ *
+ *   window → ekatva   {"t":"request","v":1,"kind":"ask","id","requester","reason",
+ *                      "questions":[{question,header,multiSelect,options:[{label,description}]}]}
+ *   ekatva → window   {"t":"answer","answers":[{"picks":[0],"text":null}, …]}  (or "approve":false)
+ *   window → ekatva   {"t":"done","status":"answered","by":"laptop"}
+ *
+ * The same request is open on the laptop and the phone; the first answer to
+ * reach the window wins, and the phone follows the rest whoever answered.
+ * Older windows send only "wrong" and "done" (and "done" as soon as it's
+ * answered): the phone then sees it checking until it ends.
  *
  * ekatva never runs anything as root: the window checks the password and
  * runs what it showed, exactly as if you had typed it at the laptop. The
@@ -20,13 +36,15 @@ import { open as openFile } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Done, RootRequest } from "@ekatva/protocol";
+import type { AgentAsk, AskAnswer, Done, RootRequest } from "@ekatva/protocol";
 import { TRPCError } from "@trpc/server";
 
 interface Pending extends RootRequest {
   socket: Socket;
   /** The window's own id for it (dvarapala's), to find its result later. */
   ext: string | null;
+  /** The phone sent an answer (for windows that don't say who answered). */
+  phoneTried: boolean;
 }
 
 /** How a finished request ended, from dvarapala's log and what ekatva saw. */
@@ -47,9 +65,40 @@ export const DVARAPALA_LOG = join(homedir(), ".local/state/dvarapala/requests.js
 
 const MAX_LINE = 256 * 1024;
 
+interface AskPending extends AgentAsk {
+  socket: Socket;
+}
+
+/** An ask_user request's questions, checked and trimmed (dvarapala checks them too). */
+export function questionsOf(raw: unknown): AgentAsk["questions"] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 4).flatMap((q) => {
+    if (!q || typeof q !== "object") return [];
+    const o = q as Record<string, unknown>;
+    const options = (Array.isArray(o.options) ? o.options : [])
+      .slice(0, 6)
+      .filter((x) => x && typeof (x as { label?: unknown }).label === "string")
+      .map((x) => ({
+        label: String((x as { label: string }).label).slice(0, 120),
+        description: String((x as { description?: unknown }).description ?? "").slice(0, 400),
+      }));
+    if (typeof o.question !== "string" || options.length < 2) return [];
+    return [
+      {
+        question: o.question.slice(0, 600),
+        header: String(o.header ?? "").slice(0, 30),
+        multi: o.multiSelect === true,
+        options,
+      },
+    ];
+  });
+}
+
 export class RootBridge {
   private pending = new Map<string, Pending>();
   private listeners = new Set<(r: RootRequest[]) => void>();
+  private asks = new Map<string, AskPending>();
+  private askListeners = new Set<(a: AgentAsk[]) => void>();
   private server: Server | null = null;
 
   constructor(
@@ -151,6 +200,8 @@ export class RootBridge {
   async close(): Promise<void> {
     for (const p of this.pending.values()) p.socket.destroy();
     this.pending.clear();
+    for (const a of this.asks.values()) a.socket.destroy();
+    this.asks.clear();
     await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r()));
     rmSync(this.path, { force: true });
   }
@@ -174,25 +225,73 @@ export class RootBridge {
         } catch {
           continue;
         }
-        if (msg.t === "request" && id === null) id = this.add(msg, socket);
-        else if (msg.t === "wrong" && id)
-          this.update(id, { state: "wrong", attempts: Number(msg.attempts) || 1 });
-        else if (msg.t === "done" && id) {
-          this.remove(id);
-          socket.end();
-        }
+        if (msg.t === "request" && id === null)
+          id = msg.kind === "ask" ? this.addAsk(msg, socket) : this.add(msg, socket);
+        else if (id && this.asks.has(id)) {
+          if (msg.t === "done") {
+            this.removeAsk(id);
+            socket.end();
+          }
+        } else if (id) this.event(id, msg, socket);
       }
     });
-    socket.on("close", () => id && this.remove(id));
-    socket.on("error", () => id && this.remove(id));
+    const gone = () => {
+      if (id) {
+        this.remove(id);
+        this.removeAsk(id);
+      }
+    };
+    socket.on("close", gone);
+    socket.on("error", gone);
+  }
+
+  private event(id: string, msg: Record<string, unknown>, socket: Socket): void {
+    const r = this.pending.get(id);
+    const by = msg.by === "phone" || msg.by === "laptop" ? msg.by : null;
+    if (msg.t === "checking") this.update(id, { state: "checking", by });
+    else if (msg.t === "wrong")
+      this.update(id, { state: "wrong", attempts: Number(msg.attempts) || 1, by });
+    else if (msg.t === "answered" && r) {
+      const allow = new Set(
+        Array.isArray(msg.allow) ? msg.allow.filter((i) => Number.isInteger(i)) : [],
+      );
+      this.update(id, {
+        state: "running",
+        by,
+        results: r.commands.map((_, i) => ({
+          state: allow.has(i) ? "waiting" : "skipped",
+          exit: null,
+        })),
+      });
+    } else if (msg.t === "ran" && r) {
+      const i = Number(msg.index);
+      const state = ["running", "ok", "failed", "skipped"].includes(String(msg.state))
+        ? (String(msg.state) as "running" | "ok" | "failed" | "skipped")
+        : null;
+      if (!state || !Number.isInteger(i) || !r.results[i]) return;
+      const results = r.results.map((x, k) =>
+        k === i ? { state, exit: typeof msg.exit === "number" ? msg.exit : null } : x,
+      );
+      this.update(id, { results });
+    } else if (msg.t === "done") {
+      const who = by ?? (r?.phoneTried ? "phone" : "laptop");
+      if (r?.ext && who === "phone") this.remember(r.ext, String(msg.status ?? "done"));
+      this.remove(id);
+      socket.end();
+    }
   }
 
   private add(msg: Record<string, unknown>, socket: Socket): string | null {
     const commands = Array.isArray(msg.commands)
-      ? (msg.commands as { cmd?: unknown; why?: unknown }[])
+      ? (msg.commands as { cmd?: unknown; why?: unknown; as?: unknown; cwd?: unknown }[])
           .filter((c) => typeof c?.cmd === "string")
           .slice(0, 64)
-          .map((c) => ({ cmd: String(c.cmd), why: String(c.why ?? "") }))
+          .map((c) => ({
+            cmd: String(c.cmd),
+            why: String(c.why ?? ""),
+            as: c.as === "user" ? ("user" as const) : ("root" as const),
+            cwd: c.as === "user" && typeof c.cwd === "string" ? c.cwd.slice(0, 1024) : null,
+          }))
       : [];
     const via = msg.via === "polkit" ? "polkit" : "anumati";
     if (!commands.length && via === "anumati") {
@@ -210,14 +309,96 @@ export class RootBridge {
       at: Date.now(),
       state: "waiting",
       attempts: 0,
+      by: null,
+      results: [],
       socket,
       ext: typeof msg.id === "string" ? msg.id.slice(0, 100) : null,
+      phoneTried: false,
     };
     this.pending.set(id, r);
     this.log(`root request from ${r.requester} (${r.via}): waiting on the laptop and the phone`);
     this.emit();
     this.onNew(this.view(r));
     return id;
+  }
+
+  private addAsk(msg: Record<string, unknown>, socket: Socket): string | null {
+    const questions = questionsOf(msg.questions);
+    if (!questions.length) {
+      socket.destroy();
+      return null;
+    }
+    const id = randomBytes(8).toString("hex");
+    const a: AskPending = {
+      id,
+      requester: String(msg.requester ?? "An agent").slice(0, 200) || "An agent",
+      reason: String(msg.reason ?? "").slice(0, 2000),
+      questions,
+      at: Date.now(),
+      socket,
+    };
+    this.asks.set(id, a);
+    this.log(`a question from ${a.requester}: waiting on the laptop and the phone`);
+    this.emitAsks();
+    return id;
+  }
+
+  private removeAsk(id: string): void {
+    if (this.asks.delete(id)) this.emitAsks();
+  }
+
+  listAsks(): AgentAsk[] {
+    return [...this.asks.values()].map(({ socket: _s, ...a }) => ({
+      ...a,
+      questions: a.questions.map((q) => ({ ...q, options: q.options.map((o) => ({ ...o })) })),
+    }));
+  }
+
+  /** Called with the open questions whenever they change; returns a function that stops it. */
+  watchAsks(cb: (a: AgentAsk[]) => void): () => void {
+    this.askListeners.add(cb);
+    return () => this.askListeners.delete(cb);
+  }
+
+  private emitAsks(): void {
+    const l = this.listAsks();
+    for (const cb of this.askListeners) cb(l);
+  }
+
+  askChanges(signal: AbortSignal | undefined): AsyncGenerator<AgentAsk[]> {
+    return follow(this.askListeners, () => this.listAsks(), signal);
+  }
+
+  /** Your answers (one per question), or null to dismiss: the window takes the first answer. */
+  async answerAsk(id: string, answers: AskAnswer[] | null): Promise<Done<null>> {
+    const a = this.asks.get(id);
+    if (!a)
+      throw new TRPCError({ code: "NOT_FOUND", message: "that question was already answered" });
+    if (answers) {
+      if (answers.length !== a.questions.length)
+        throw new TRPCError({ code: "BAD_REQUEST", message: "answer every question" });
+      answers.forEach((x, i) => {
+        const q = a.questions[i];
+        const picks = x.picks.filter((k) => k >= 0 && k < (q?.options.length ?? 0));
+        if (!picks.length && !x.text?.trim())
+          throw new TRPCError({ code: "BAD_REQUEST", message: "answer every question" });
+        if (!q?.multi && picks.length > 1)
+          throw new TRPCError({ code: "BAD_REQUEST", message: "pick one option there" });
+      });
+    }
+    const line = answers
+      ? { t: "answer", answers: answers.map((x) => ({ picks: x.picks, text: x.text })) }
+      : { t: "answer", approve: false };
+    a.socket.write(`${JSON.stringify(line)}\n`);
+    // The window answers "done" and closes; until then nobody can answer twice.
+    this.removeAsk(id);
+    const first = a.questions[0]?.question ?? "";
+    return {
+      value: null,
+      summary: answers
+        ? `Answered ${a.requester}: ${first.length > 60 ? `${first.slice(0, 58)}…` : first}`
+        : `Dismissed ${a.requester}'s question`,
+    };
   }
 
   private update(id: string, change: Partial<RootRequest>): void {
@@ -232,8 +413,13 @@ export class RootBridge {
   }
 
   private view(p: Pending): RootRequest {
-    const { socket: _s, ext, ...r } = p;
-    return { ...r, ref: ext, commands: r.commands.map((c) => ({ ...c })) };
+    const { socket: _s, ext, phoneTried: _p, ...r } = p;
+    return {
+      ...r,
+      ref: ext,
+      commands: r.commands.map((c) => ({ ...c })),
+      results: r.results.map((x) => ({ ...x })),
+    };
   }
 
   list(): RootRequest[] {
@@ -251,29 +437,8 @@ export class RootBridge {
     for (const cb of this.listeners) cb(l);
   }
 
-  async *changes(signal: AbortSignal | undefined): AsyncGenerator<RootRequest[]> {
-    const queue: RootRequest[][] = [this.list()];
-    let wake: (() => void) | null = null;
-    const cb = (l: RootRequest[]) => {
-      queue.push(l);
-      wake?.();
-    };
-    this.listeners.add(cb);
-    try {
-      while (!signal?.aborted) {
-        const next = queue.shift();
-        if (next) {
-          yield next;
-          continue;
-        }
-        await new Promise<void>((res) => {
-          wake = res;
-          signal?.addEventListener("abort", () => res(), { once: true });
-        });
-      }
-    } finally {
-      this.listeners.delete(cb);
-    }
+  changes(signal: AbortSignal | undefined): AsyncGenerator<RootRequest[]> {
+    return follow(this.listeners, () => this.list(), signal);
   }
 
   async respond(
@@ -286,10 +451,21 @@ export class RootBridge {
     if (!r)
       throw new TRPCError({ code: "NOT_FOUND", message: "that request was already answered" });
     if (r.state === "checking")
-      throw new TRPCError({ code: "CONFLICT", message: "already checking an answer" });
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          r.by === "laptop" ? "it's being answered on the laptop" : "already checking an answer",
+      });
+    if (r.state === "running")
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: `it was already answered on the ${r.by === "phone" ? "phone" : "laptop"}`,
+      });
     const n = r.commands.length;
     const chosen = (allow ?? r.commands.map((_, i) => i)).filter((i) => i >= 0 && i < n);
-    if (approve && !password)
+    // Only root needs the password: commands that run as you are a click (as on the laptop).
+    const needsPassword = r.via === "polkit" || chosen.some((i) => r.commands[i]?.as !== "user");
+    if (approve && needsPassword && !password)
       throw new TRPCError({ code: "BAD_REQUEST", message: "approving needs your password" });
     if (approve && r.via === "anumati" && !chosen.length)
       throw new TRPCError({ code: "BAD_REQUEST", message: "choose at least one command" });
@@ -297,19 +473,50 @@ export class RootBridge {
       t: "answer",
       approve,
       allow: chosen,
-      ...(approve ? { password } : {}),
+      ...(approve && needsPassword ? { password } : {}),
     });
     r.socket.write(`${line}\n`);
-    if (r.ext) this.remember(r.ext, approve ? "approved" : "denied");
-    if (approve) this.update(id, { state: "checking" });
-    else this.remove(id);
+    r.phoneTried = true;
+    if (approve) this.update(id, { state: "checking", by: "phone" });
+    else {
+      if (r.ext) this.remember(r.ext, "denied");
+      this.remove(id);
+    }
     const what =
-      r.via === "polkit"
-        ? "admin rights"
-        : `${chosen.length} of ${n} root command${n === 1 ? "" : "s"}`;
+      r.via === "polkit" ? "admin rights" : `${chosen.length} of ${n} command${n === 1 ? "" : "s"}`;
     return {
       value: null,
       summary: approve ? `Approved ${what} for ${r.requester}` : `Denied root for ${r.requester}`,
     };
+  }
+}
+
+/** Each change of a list, starting with it as it is, until `signal` aborts. */
+async function* follow<T>(
+  listeners: Set<(l: T) => void>,
+  now: () => T,
+  signal: AbortSignal | undefined,
+): AsyncGenerator<T> {
+  const queue: T[] = [now()];
+  let wake: (() => void) | null = null;
+  const cb = (l: T) => {
+    queue.push(l);
+    wake?.();
+  };
+  listeners.add(cb);
+  try {
+    while (!signal?.aborted) {
+      const next = queue.shift();
+      if (next !== undefined) {
+        yield next;
+        continue;
+      }
+      await new Promise<void>((res) => {
+        wake = res;
+        signal?.addEventListener("abort", () => res(), { once: true });
+      });
+    }
+  } finally {
+    listeners.delete(cb);
   }
 }

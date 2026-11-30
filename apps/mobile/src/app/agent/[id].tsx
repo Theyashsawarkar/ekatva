@@ -17,11 +17,13 @@ import {
   TextInput,
   View,
 } from "react-native";
+import Reanimated, { FadeIn } from "react-native-reanimated";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import { hasOlder, type Row, rows } from "../../core/agent-feed";
+import { hasOlder, type Row, rows, talkOnly } from "../../core/agent-feed";
 import { cached } from "../../core/unchanged";
 import { Blocks, stateOf } from "../../ui/agent-blocks";
 import { nameOf, Spin } from "../../ui/agents/parts";
+import { QuestionDock } from "../../ui/agents/question-dock";
 import { RenameSheet } from "../../ui/agents/rename";
 import { paneOf } from "../../ui/agents/route";
 import { HistoryRow } from "../../ui/agents/rows";
@@ -36,7 +38,18 @@ import { font, k } from "../../ui/theme";
 const QUICK = ["Continue", "Run the tests", "Explain first"];
 
 export default function Agent() {
-  const id = paneOf(useLocalSearchParams<{ id: string }>().id);
+  const params = useLocalSearchParams<{
+    id: string;
+    /** Just started from New session: what it's called, where, its first message. */
+    fresh?: string;
+    title?: string;
+    where?: string;
+    first?: string;
+    agent?: string;
+  }>();
+  const id = paneOf(params.id);
+  const fresh = params.fresh === "1";
+  const [born] = useState(() => Date.now());
   const { session } = useApp();
   const insets = useSafeAreaInsets();
   const link = useLink();
@@ -49,7 +62,8 @@ export default function Agent() {
   // Claude Code's own history; other agents are read from their screen.
   const rich = view === "chat" && a?.rich === true;
   const feed = useFeed(client ?? null, id, rich);
-  const list = useMemo(() => rows(feed.feed?.items ?? []), [feed.feed?.items]);
+  // The chat is the conversation: your messages and its replies (the Terminal has the rest).
+  const list = useMemo(() => talkOnly(rows(feed.feed?.items ?? [])), [feed.feed?.items]);
   const chat = useRef<FlatList<Row>>(null);
   const [up, setUp] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -72,7 +86,7 @@ export default function Agent() {
   );
   const [reply, setReply] = useState("");
   const [sending, setSending] = useState(false);
-  const who = a?.agent === "claude" ? "Claude" : "it";
+  const who = (a?.agent ?? params.agent) === "claude" ? "Claude" : "it";
 
   // Follow the bottom while you're there; leave you be when you scroll up to read.
   const scroller = useRef<{ scrollToEnd(o?: { animated?: boolean }): void } | null>(null);
@@ -119,59 +133,22 @@ export default function Agent() {
         client?.agents.rename.mutate({ id, name }) ?? Promise.reject(new Error("not connected")),
       "Renamed",
     );
-  // Each answer a full-width button, the first filled.
-  const question = a?.question ? (
-    <View
-      style={{
-        borderWidth: 1,
-        borderColor: `${k.amber}73`,
-        borderRadius: 20,
-        padding: 16,
-        backgroundColor: "#2b2228",
-        marginBottom: 18,
-      }}
-    >
-      <Txt size={13} w="600" color={k.amber} style={{ marginBottom: 6 }}>
-        {a.agent === "claude" ? "Claude asks you" : "It asks you"}
-      </Txt>
-      <Txt size={16.5} w="500" style={{ lineHeight: 23, marginBottom: 6 }}>
-        {a.question.text}
-      </Txt>
-      {a.question.options.map((o, i) => (
-        <Pressable
-          key={o.key}
-          accessibilityRole="button"
-          accessibilityLabel={`Answer ${o.label}`}
-          onPress={() =>
-            client &&
-            void act(
-              () =>
-                client.agents.answer.mutate({
-                  id,
-                  option: o.key,
-                  questionHash: a.question?.hash ?? "",
-                }),
-              `Answered: ${o.label.length > 24 ? `${o.label.slice(0, 22)}…` : o.label}`,
-            )
-          }
-          style={({ pressed }) => ({
-            marginTop: 8,
-            paddingVertical: 13,
-            paddingHorizontal: 14,
-            borderRadius: 14,
-            borderWidth: 1,
-            borderColor: i ? k.line2 : "transparent",
-            backgroundColor: i ? k.ink : k.text,
-            opacity: pressed ? 0.8 : 1,
-          })}
-        >
-          <Txt size={15} w={i ? "400" : "600"} color={i ? k.text : k.ink}>
-            {o.key}. {o.label}
-          </Txt>
-        </Pressable>
-      ))}
-    </View>
-  ) : null;
+  const answer = (key: string, label: string) =>
+    client &&
+    void act(
+      () => client.agents.answer.mutate({ id, option: key, questionHash: a?.question?.hash ?? "" }),
+      `Answered: ${label.length > 24 ? `${label.slice(0, 22)}…` : label}`,
+    );
+  // Claude before it has a history (just started): not its raw screen, a calm panel.
+  const starting = view === "chat" && a?.agent === "claude" && !a.rich;
+  // Just started from New session: one continuous view, your first message and how
+  // far it got, until its history has something to show (then the chat fades in).
+  // Not past a minute without the session (it never came up), nor over a question.
+  const settling =
+    fresh &&
+    view === "chat" &&
+    !a?.question &&
+    (a ? a.agent === "claude" && !(a.rich && list.length > 0) : Date.now() - born < 60_000);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: k.ink }} edges={["top"]}>
@@ -198,7 +175,7 @@ export default function Agent() {
                 }}
               >
                 <Txt w="600" lines={1} style={{ flexShrink: 1 }}>
-                  {a ? nameOf(a) : "Agent"}
+                  {a ? nameOf(a) : (params.title ?? "")}
                 </Txt>
                 {a?.rich ? <Icon name="pencil" size={14} color={k.mute} /> : null}
               </Pressable>
@@ -220,8 +197,17 @@ export default function Agent() {
           />
         </View>
 
-        {rich ? (
-          <View style={{ flex: 1 }}>
+        {settling ? (
+          <Settling
+            who={who}
+            where={a?.project ?? params.where ?? ""}
+            first={params.first ?? ""}
+            stage={
+              !a || (!a.rich && a.state === "working") ? "starting" : a.rich ? "thinking" : "ready"
+            }
+          />
+        ) : rich ? (
+          <Reanimated.View entering={fresh ? FadeIn.duration(240) : undefined} style={{ flex: 1 }}>
             <FlatList
               ref={chat}
               inverted
@@ -265,7 +251,6 @@ export default function Agent() {
                       {b.activity}
                     </Txt>
                   ))}
-                  {question}
                 </View>
               }
               ListFooterComponent={
@@ -308,7 +293,7 @@ export default function Agent() {
                 <Icon name="down" size={20} color={k.text} />
               </Pressable>
             ) : null}
-          </View>
+          </Reanimated.View>
         ) : (
           <ScrollView
             ref={scroller as never}
@@ -325,8 +310,13 @@ export default function Agent() {
               if (atBottom.current) scroller.current?.scrollToEnd({ animated: false });
             }}
           >
-            {question}
-            {view === "chat" ? (
+            {starting ? (
+              <Starting
+                who={who}
+                project={a?.project ?? ""}
+                ready={!!a && a.state !== "working" && !a.question}
+              />
+            ) : view === "chat" ? (
               convo.data ? (
                 convo.data.blocks.length ? (
                   <Blocks blocks={convo.data.blocks} />
@@ -394,139 +384,154 @@ export default function Agent() {
           </ScrollView>
         )}
 
-        {/* The message box: quick replies when it waits for you, Stop while it works. */}
-        <View
-          style={{
-            paddingHorizontal: 14,
-            paddingTop: 10,
-            paddingBottom: 14 + insets.bottom,
-            gap: 8,
-          }}
-        >
-          <LinearGradient
-            pointerEvents="none"
-            colors={["rgba(0,0,0,0)", k.ink]}
-            style={{ position: "absolute", left: 0, right: 0, top: -28, height: 38 }}
+        {/* A question on its screen takes the message box's place: a tap answers it. */}
+        {a?.question ? (
+          <QuestionDock
+            q={a.question}
+            who={who === "it" ? "It" : who}
+            project={a.project}
+            bottom={insets.bottom}
+            onAnswer={answer}
           />
-          {/* What waits for it: it can be told to take it now. */}
-          {queued.length ? (
+        ) : (
+          <>
+            {/* The message box: quick replies when it waits for you, Stop while it works. */}
             <View
               style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 12,
-                borderRadius: 18,
-                borderWidth: 1,
-                borderColor: `${k.amber}73`,
-                backgroundColor: "#2b2228",
-                paddingVertical: 10,
-                paddingLeft: 14,
-                paddingRight: 10,
+                paddingHorizontal: 14,
+                paddingTop: 10,
+                paddingBottom: 14 + insets.bottom,
+                gap: 8,
               }}
             >
-              <View style={{ flex: 1 }}>
-                <Txt size={12.5} w="600" color={k.amber}>
-                  {queued.length === 1
-                    ? "Waiting for it to finish"
-                    : `${queued.length} waiting for it to finish`}
-                </Txt>
-                <Txt size={13.5} color={k.sub} lines={2}>
-                  {queued.join("  ·  ")}
-                </Txt>
-              </View>
-              <Pill
-                label="Send now"
-                tone="amber"
-                onPress={() =>
-                  client && void act(() => client.agents.sendNow.mutate({ id }), "It takes it now")
-                }
+              <LinearGradient
+                pointerEvents="none"
+                colors={["rgba(0,0,0,0)", k.ink]}
+                style={{ position: "absolute", left: 0, right: 0, top: -28, height: 38 }}
               />
-            </View>
-          ) : null}
-          {working && rich && reply.trim() ? (
-            <Txt size={12} color={k.mute} style={{ marginLeft: 6 }}>
-              It's working: your message waits its turn. Hold send to have it taken now.
-            </Txt>
-          ) : null}
-          {a && !working && !a.question ? (
-            <View style={{ flexDirection: "row", gap: 6 }}>
-              {QUICK.map((q) => (
-                <Pressable
-                  key={q}
-                  onPress={() => setReply(q)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Reply: ${q}`}
-                  style={({ pressed }) => ({
-                    borderRadius: 999,
+              {/* What waits for it: it can be told to take it now. */}
+              {queued.length ? (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 12,
+                    borderRadius: 18,
+                    borderWidth: 1,
+                    borderColor: `${k.amber}73`,
+                    backgroundColor: "#2b2228",
+                    paddingVertical: 10,
+                    paddingLeft: 14,
+                    paddingRight: 10,
+                  }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Txt size={12.5} w="600" color={k.amber}>
+                      {queued.length === 1
+                        ? "Waiting for it to finish"
+                        : `${queued.length} waiting for it to finish`}
+                    </Txt>
+                    <Txt size={13.5} color={k.sub} lines={2}>
+                      {queued.join("  ·  ")}
+                    </Txt>
+                  </View>
+                  <Pill
+                    label="Send now"
+                    tone="amber"
+                    onPress={() =>
+                      client &&
+                      void act(() => client.agents.sendNow.mutate({ id }), "It takes it now")
+                    }
+                  />
+                </View>
+              ) : null}
+              {working && rich && reply.trim() ? (
+                <Txt size={12} color={k.mute} style={{ marginLeft: 6 }}>
+                  It's working: your message waits its turn. Hold send to have it taken now.
+                </Txt>
+              ) : null}
+              {a && !working && !a.question ? (
+                <View style={{ flexDirection: "row", gap: 6 }}>
+                  {QUICK.map((q) => (
+                    <Pressable
+                      key={q}
+                      onPress={() => setReply(q)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Reply: ${q}`}
+                      style={({ pressed }) => ({
+                        borderRadius: 999,
+                        borderWidth: 1,
+                        borderColor: k.line2,
+                        paddingVertical: 7,
+                        paddingHorizontal: 12,
+                        backgroundColor: pressed ? k.plum : k.ink2,
+                      })}
+                    >
+                      <Txt size={13}>{q}</Txt>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+              <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-end" }}>
+                <TextInput
+                  value={reply}
+                  onChangeText={setReply}
+                  placeholder={`Message ${who}`}
+                  placeholderTextColor={k.mute}
+                  multiline
+                  style={{
+                    flex: 1,
+                    maxHeight: 140,
+                    minHeight: 46,
+                    color: k.text,
+                    fontFamily: font.body,
+                    fontSize: 15,
+                    backgroundColor: k.ink2,
                     borderWidth: 1,
                     borderColor: k.line2,
-                    paddingVertical: 7,
-                    paddingHorizontal: 12,
-                    backgroundColor: pressed ? k.plum : k.ink2,
-                  })}
+                    borderRadius: 22,
+                    paddingHorizontal: 16,
+                    paddingVertical: 12,
+                    textAlignVertical: "top",
+                  }}
+                />
+                {working ? (
+                  <Pressable
+                    onPress={() =>
+                      client &&
+                      void act(() => client.agents.interrupt.mutate({ id }), `Stopped ${who}`)
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel={`Stop ${who} (Esc)`}
+                    style={({ pressed }) => [
+                      round,
+                      { backgroundColor: k.rose, opacity: pressed ? 0.8 : 1 },
+                    ]}
+                  >
+                    <Icon name="stop" size={20} color={k.onRose} />
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  onPress={() => send()}
+                  onLongPress={working && rich ? () => send(true) : undefined}
+                  disabled={!canSend}
+                  accessibilityRole="button"
+                  accessibilityLabel={working && rich ? "Send; hold to send now" : "Send"}
+                  style={({ pressed }) => [
+                    round,
+                    { backgroundColor: k.text, opacity: !canSend ? 0.4 : pressed ? 0.8 : 1 },
+                  ]}
                 >
-                  <Txt size={13}>{q}</Txt>
+                  {sending ? (
+                    <Spin size={18} color={k.ink} />
+                  ) : (
+                    <Icon name="up" size={20} color={k.ink} />
+                  )}
                 </Pressable>
-              ))}
+              </View>
             </View>
-          ) : null}
-          <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-end" }}>
-            <TextInput
-              value={reply}
-              onChangeText={setReply}
-              placeholder={`Message ${who}`}
-              placeholderTextColor={k.mute}
-              multiline
-              style={{
-                flex: 1,
-                maxHeight: 140,
-                minHeight: 46,
-                color: k.text,
-                fontFamily: font.body,
-                fontSize: 15,
-                backgroundColor: k.ink2,
-                borderWidth: 1,
-                borderColor: k.line2,
-                borderRadius: 22,
-                paddingHorizontal: 16,
-                paddingVertical: 12,
-                textAlignVertical: "top",
-              }}
-            />
-            {working ? (
-              <Pressable
-                onPress={() =>
-                  client && void act(() => client.agents.interrupt.mutate({ id }), `Stopped ${who}`)
-                }
-                accessibilityRole="button"
-                accessibilityLabel={`Stop ${who} (Esc)`}
-                style={({ pressed }) => [
-                  round,
-                  { backgroundColor: k.rose, opacity: pressed ? 0.8 : 1 },
-                ]}
-              >
-                <Icon name="stop" size={20} color={k.onRose} />
-              </Pressable>
-            ) : null}
-            <Pressable
-              onPress={() => send()}
-              onLongPress={working && rich ? () => send(true) : undefined}
-              disabled={!canSend}
-              accessibilityRole="button"
-              accessibilityLabel={working && rich ? "Send; hold to send now" : "Send"}
-              style={({ pressed }) => [
-                round,
-                { backgroundColor: k.text, opacity: !canSend ? 0.4 : pressed ? 0.8 : 1 },
-              ]}
-            >
-              {sending ? (
-                <Spin size={18} color={k.ink} />
-              ) : (
-                <Icon name="up" size={20} color={k.ink} />
-              )}
-            </Pressable>
-          </View>
-        </View>
+          </>
+        )}
       </KeyboardAvoidingView>
       {renaming && a ? (
         <RenameSheet name={nameOf(a)} onSave={rename} onClose={() => setRenaming(false)} />
@@ -543,3 +548,67 @@ const round = {
   justifyContent: "center" as const,
   marginBottom: 1,
 };
+
+/** Claude starting (no history yet): where it is, then that it's ready for you. */
+function Starting({ who, project, ready }: { who: string; project: string; ready: boolean }) {
+  return (
+    <View style={{ alignItems: "center", gap: 12, paddingTop: 120, paddingHorizontal: 28 }}>
+      {ready ? <Icon name="chat" size={34} color={k.sub} /> : <Spin size={26} />}
+      <Txt display w="600" size={20} align="center">
+        {ready ? `${who} is ready` : `Starting ${who}…`}
+      </Txt>
+      <Txt size={14} color={k.sub} align="center" style={{ lineHeight: 20 }}>
+        {ready
+          ? `In ${project}. Say what to do below.`
+          : `In ${project}. Your first message goes in as soon as it's up.`}
+      </Txt>
+    </View>
+  );
+}
+
+/**
+ * A session just started from New session, as the chat will look: your first
+ * message as your bubble, and under it how far it got (starting, thinking),
+ * so nothing flashes between the sheet and the conversation.
+ */
+function Settling({
+  who,
+  where,
+  first,
+  stage,
+}: {
+  who: string;
+  where: string;
+  first: string;
+  stage: "starting" | "thinking" | "ready";
+}) {
+  return (
+    <View style={{ flex: 1, justifyContent: "flex-end", paddingHorizontal: 20, paddingBottom: 14 }}>
+      {first ? (
+        <View style={{ alignSelf: "flex-end", maxWidth: "86%", marginBottom: 16 }}>
+          <View
+            style={{
+              backgroundColor: k.plum2,
+              borderRadius: 20,
+              borderBottomRightRadius: 6,
+              paddingHorizontal: 15,
+              paddingVertical: 10,
+            }}
+          >
+            <Txt style={{ lineHeight: 23 }}>{first}</Txt>
+          </View>
+        </View>
+      ) : null}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        {stage === "ready" ? <Icon name="chat" size={16} color={k.sub} /> : <Spin size={16} />}
+        <Txt size={14} color={stage === "ready" ? k.sub : k.sage} lines={1} style={{ flex: 1 }}>
+          {stage === "starting"
+            ? `Starting ${who}${where ? ` in ${where}` : ""}…`
+            : stage === "thinking"
+              ? `${who === "it" ? "It's" : `${who} is`} thinking…`
+              : `${who === "it" ? "It's" : `${who} is`} ready: say what to do below.`}
+        </Txt>
+      </View>
+    </View>
+  );
+}

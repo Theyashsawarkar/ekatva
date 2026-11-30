@@ -3,14 +3,15 @@
  * allowed), the local socket for this laptop's own user (the Vyom
  * popup, the CLI), and everything they reach.
  */
+
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, renameSync, rmSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
 import { networkInterfaces, userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   accept,
   type Candidate,
@@ -49,6 +50,7 @@ import {
   type Offer,
   type PendingPair,
   type PhoneRouter,
+  PIECE,
   PRESETS,
   type Route,
   serveRouter,
@@ -83,6 +85,7 @@ import {
   prepareSocketDir,
   socketIsDead,
 } from "./mcpSocket.js";
+import { AccountsService, findVesha, realVesha, type VeshaHost } from "./services/accounts.js";
 import { AgentsService, type Tmux } from "./services/agents.js";
 import { type AppearanceHost, AppearanceService } from "./services/appearance.js";
 import { AppsService } from "./services/apps.js";
@@ -175,6 +178,8 @@ export interface DaemonOptions {
   /** Reads and switches light and dark (tests: a fake). */
   appearanceHost?: AppearanceHost;
   mediaHost?: MediaHost;
+  /** vesha (Claude accounts); undefined: the one installed, if any; null: none. */
+  vesha?: VeshaHost | null;
   tmux?: Tmux;
   /** The clipboard's change events (default `wl-paste --watch`); null polls. */
   clipboardEvents?: ClipboardEvents | null;
@@ -281,12 +286,15 @@ export class Daemon {
   readonly apps: AppsService;
   readonly system: SystemService;
   readonly media: MediaService;
+  /** Claude accounts through vesha; null when it isn't installed. */
+  readonly accounts: AccountsService | null;
   readonly root: RootBridge;
   readonly tunnel: Tunnel;
   readonly input: InputService;
   readonly share: ShareInbox;
   private bridge: NotificationBridge | null = null;
   private stopRootWatch: (() => void) | null = null;
+  private stopAskWatch: (() => void) | null = null;
   readonly clipSync: ClipboardSync;
   readonly terminal: TerminalService;
 
@@ -324,6 +332,9 @@ export class Daemon {
       notify: (title, body) => this.notify(title, body, false, "apps"),
     });
     this.media = new MediaService(o.mediaHost);
+    const vesha = o.vesha === undefined ? findVesha() : null;
+    const veshaHost = o.vesha ?? (vesha ? realVesha(vesha) : null);
+    this.accounts = veshaHost ? new AccountsService(veshaHost) : null;
     this.input = new InputService(o.inputRunner);
     this.terminal = new TerminalService(o.tmux);
     this.clipSync = new ClipboardSync(
@@ -472,19 +483,32 @@ export class Daemon {
     // A root request (dvarapala, pramana): a notification on every phone that may answer it,
     // gone once it's answered (here or there) or expired. The phone answers with the laptop's
     // password; whichever side answers first wins.
+    // Once answered (it runs), the notification goes: the phone follows the run in the app.
     const told = new Set<string>();
     this.stopRootWatch = this.root.watch((list) => {
-      const now = new Set(list.map((r) => r.id));
+      const now = new Set(list.filter((r) => r.state !== "running").map((r) => r.id));
       for (const r of list) {
-        if (told.has(r.id)) continue;
+        if (told.has(r.id) || r.state === "running") continue;
         told.add(r.id);
+        const n = r.commands.length;
+        const root = r.commands.filter((c) => c.as !== "user").length;
+        const title =
+          r.via === "polkit"
+            ? `${r.requester} wants admin rights`
+            : root
+              ? `${r.requester} wants root`
+              : `${r.requester} wants to run ${n === 1 ? "a command" : `${n} commands`} as you`;
+        const counts =
+          r.via === "polkit"
+            ? ""
+            : `${n} command${n === 1 ? "" : "s"}${root && root < n ? ` · ${root} as root` : ""}`;
         for (const p of this.rootPhones())
           void p.phone.notifications.show
             .mutate({
               id: `root-${r.id}`,
               app: "ekatva",
-              title: `Root access: ${r.requester}`,
-              text: `wants to run ${r.commands.length} command${r.commands.length === 1 ? "" : "s"} as root${r.reason ? `: ${r.reason}` : ""}. Open ekatva to answer with the laptop's password.`,
+              title,
+              text: [counts, r.reason].filter(Boolean).join(" · ") || "Open ekatva to answer.",
             })
             .catch(() => undefined);
       }
@@ -493,6 +517,34 @@ export class Daemon {
           told.delete(id);
           for (const p of this.rootPhones())
             void p.phone.notifications.close.mutate({ id: `root-${id}` }).catch(() => undefined);
+        }
+    });
+    // An agent's question (dvarapala's ask_user): a notification on every phone that may
+    // answer agents, gone once it's answered here or there.
+    const asked = new Set<string>();
+    const askPhones = () =>
+      [...this.peers.values()].filter((p) => this.devices.grantsOf(p.key).has("agents"));
+    this.stopAskWatch = this.root.watchAsks((list) => {
+      const now = new Set(list.map((a) => a.id));
+      for (const a of list) {
+        if (asked.has(a.id)) continue;
+        asked.add(a.id);
+        const n = a.questions.length;
+        for (const p of askPhones())
+          void p.phone.notifications.show
+            .mutate({
+              id: `ask-${a.id}`,
+              app: "ekatva",
+              title: `${a.requester} asks you`,
+              text: (a.questions[0]?.question ?? "") + (n > 1 ? ` (and ${n - 1} more)` : ""),
+            })
+            .catch(() => undefined);
+      }
+      for (const id of [...asked])
+        if (!now.has(id)) {
+          asked.delete(id);
+          for (const p of askPhones())
+            void p.phone.notifications.close.mutate({ id: `ask-${id}` }).catch(() => undefined);
         }
     });
     this.clipSync.start();
@@ -643,6 +695,7 @@ export class Daemon {
     this.beacon?.stop();
     this.clipSync.stop();
     this.stopRootWatch?.();
+    this.stopAskWatch?.();
     this.bridge?.stop();
     this.rendezvous?.stop();
     this.tunnel.stop();
@@ -963,7 +1016,7 @@ export class Daemon {
         sendNow: (id) => this.agents.sendNow(id),
         reply: (id, text, now) => this.agents.reply(id, text, now),
         interrupt: (id) => this.agents.interrupt(id),
-        start: (project, prompt, agent) => this.agents.start(project, prompt, agent),
+        start: (project, prompt, agent, opts) => this.agents.start(project, prompt, agent, opts),
       },
       media: {
         get: () => this.media.get(),
@@ -993,6 +1046,19 @@ export class Daemon {
         },
       },
       files: this.files,
+      accounts: this.accounts
+        ? {
+            get: (fresh) => (this.accounts as AccountsService).get(fresh),
+            use: (name) => (this.accounts as AccountsService).use(name),
+            pause: (name, paused) => (this.accounts as AccountsService).pause(name, paused),
+            auto: (on) => (this.accounts as AccountsService).auto(on),
+          }
+        : null,
+      asks: {
+        pending: async () => this.root.listAsks(),
+        changes: (signal) => this.root.askChanges(signal),
+        answer: (id, answers) => this.root.answerAsk(id, answers),
+      },
       root: {
         pending: async () => this.root.list(),
         changes: (signal) => this.root.changes(signal),
@@ -1042,6 +1108,7 @@ export class Daemon {
     const d = u.data as Record<string, unknown>;
     if (u.kind.startsWith("files.")) return this.files.undo(u);
     if (u.kind.startsWith("media.")) return this.media.undo(u.kind, d);
+    if (u.kind.startsWith("accounts.") && this.accounts) return this.accounts.undo(u.kind, d);
     // "caffeine.set", "jagaran.set": entries from before it was named jyoti.
     if (u.kind === "jyoti.set" || u.kind === "jagaran.set" || u.kind === "caffeine.set")
       return this.jyoti.undo(d as never);
@@ -1405,6 +1472,56 @@ export class Daemon {
           });
       }
       return out;
+    },
+    installApk: async (keyOrName, path, from) => {
+      const peer = keyOrName
+        ? this.peers.get(this.findDevice(keyOrName).key)
+        : [...this.peers.values()].at(-1);
+      if (!peer) throw new TRPCError({ code: "NOT_FOUND", message: "no phone is connected" });
+      if (!/\.apk$/i.test(path))
+        throw new TRPCError({ code: "BAD_REQUEST", message: `${path} isn't an .apk` });
+      let size: number;
+      try {
+        const st = await stat(path);
+        if (!st.isFile()) throw new Error("not a file");
+        size = st.size;
+      } catch {
+        throw new TRPCError({ code: "NOT_FOUND", message: `there's no file at ${path}` });
+      }
+      // Sent in pieces like a shared file, into the phone's own cache; read there first.
+      const name = basename(path);
+      const { id } = await peer.phone.packages.begin.mutate({ name, size });
+      const fh = await open(path, "r");
+      try {
+        const buf = Buffer.alloc(PIECE);
+        for (let at = 0; at < size; ) {
+          const { bytesRead } = await fh.read(buf, 0, Math.min(PIECE, size - at), at);
+          if (!bytesRead) break;
+          await peer.phone.packages.put.mutate({
+            id,
+            data: buf.subarray(0, bytesRead).toString("base64"),
+          });
+          at += bytesRead;
+        }
+      } finally {
+        await fh.close();
+      }
+      const { ref, apk } = await peer.phone.packages.finish.mutate({ id });
+      // Waits while the phone asks you (a new app).
+      const outcome = await peer.phone.packages.install.mutate({ ref, from });
+      const who = from ? ` for ${from}` : "";
+      const said: Record<string, string> = {
+        installed: `Installed ${apk.label} ${apk.versionName} on the phone${who}`,
+        updated: `Updated ${apk.label} to ${apk.versionName} on the phone${who}`,
+        reinstalled: `Reinstalled ${apk.label} ${apk.versionName} on the phone${who}`,
+        cancelled: `${apk.label}: not installed, you said no on the phone`,
+        refused: `Didn't install ${apk.label}: ${outcome.message ?? "refused"}`,
+        failed: `Couldn't install ${apk.label}: ${outcome.message ?? "it failed"}`,
+      };
+      return {
+        value: { ...outcome, apk },
+        summary: said[outcome.outcome] ?? `${apk.label}: ${outcome.outcome}`,
+      };
     },
   };
 
