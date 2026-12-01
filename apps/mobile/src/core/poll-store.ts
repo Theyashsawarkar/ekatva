@@ -144,7 +144,8 @@ export function subscribePoll<T>(
         if (!live.length) return false;
         // Pushed: only screens without the push keep the fast pace; else a slow safety net.
         if (entry.unwatch && live.every((s) => s.watched))
-          return Date.now() - entry.lastAsked >= WATCH_FALLBACK_MS;
+          // (A tick a little early mustn't skip the safety net for a whole round.)
+          return Date.now() - entry.lastAsked >= WATCH_FALLBACK_MS - 2_000;
         return true;
       },
       onData: take,

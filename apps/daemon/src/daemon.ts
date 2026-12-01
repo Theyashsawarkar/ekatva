@@ -164,7 +164,7 @@ export interface DaemonOptions {
    * Whether a root-socket peer may be given the laptop's password (null:
    * yes). Default: the real check (windowPeer.ts). Tests: their stand-in window.
    */
-  trustWindow?: (socket: import("node:net").Socket) => string | null;
+  trustWindow?: (socket: import("node:net").Socket) => string | null | Promise<string | null>;
   /** Where dvarapala and pramana hand over root requests; default beside socketPath. */
   rootSocketPath?: string;
   /** Scan what fills the disk by kind, daily (default on; tests turn it off). */

@@ -101,6 +101,22 @@ export default function Root() {
 
   const name = laptop?.name ?? "the laptop";
 
+  // Waiting for the laptop's verdict on our answer: ask it directly, every
+  // 1.5 s, rather than trusting the push alone (2026-12-01: the fingerprint
+  // prompt took the app out of front, the push was dropped, and a run that
+  // took 3 ms ended unseen: the sheet stayed on "Checking…").
+  const waitingForVerdict = (r?.state === "checking" && r.by === "phone") || busy;
+  // (In a ref: reload is new each render, and the countdown renders every second.)
+  const reload = useRef(pending.reload);
+  useEffect(() => {
+    reload.current = pending.reload;
+  });
+  useEffect(() => {
+    if (!waitingForVerdict) return;
+    const t = setInterval(() => reload.current(), 1500);
+    return () => clearInterval(t);
+  }, [waitingForVerdict]);
+
   // Answered (here or on the laptop) or ended: the sheet goes at once
   // (2026-12-01, the user's choice). The commands run on in the background;
   // how they went comes as a notification, and stays in the requests you've

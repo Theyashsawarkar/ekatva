@@ -1,70 +1,116 @@
 import type { Socket } from "node:net";
 import { describe, expect, it } from "vitest";
-import { type PeerDeps, parseSs, untrustedWindow } from "../src/services/windowPeer.js";
+import { execArgv, type PeerDeps, untrustedWindow } from "../src/services/windowPeer.js";
 
-const SS = [
-  'u_str ESTAB 0      0      /run/user/1000/ekatva-root.sock 1001 * 2002 users:(("ekatva-daemon",pid=10,fd=33))',
-  'u_str ESTAB 0      0      * 2002 * 1001 users:(("python3",pid=77,fd=5))',
-].join("\n");
+const DIALOG_START =
+  "{ path=/usr/bin/env ; argv[]=/usr/bin/env -i WAYLAND_DISPLAY=wayland-1 XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/u LANG=C.UTF-8 XDG_CONFIG_HOME=/usr/local/lib/dvarapala/config XDG_DATA_HOME=/usr/local/lib/dvarapala/data XDG_DATA_DIRS=/usr/local/share:/usr/share XDG_CACHE_HOME=/run/user/1000/dvarapala/cache PATH=/usr/local/bin:/usr/bin DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /usr/bin/python3 -I /usr/local/lib/dvarapala/dialog.py /run/user/1000/dvarapala/r1 ; ignore_errors=no ; start_time=[n/a] }";
+const PRAMANA_START =
+  "{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -I /usr/local/lib/pramana/agent.py ; ignore_errors=no }";
 
-const deps = (over: Partial<PeerDeps> & { cmdline?: string; ppidOf?: number } = {}): PeerDeps => ({
-  ourInode: () => "1001",
-  ss: () => SS,
-  readProc: (_pid, file) =>
-    file === "status"
-      ? `Name:\tpython3\nPPid:\t${over.ppidOf ?? 500}\n`
-      : (over.cmdline ?? "/usr/bin/python3\0-I\0/usr/local/lib/dvarapala/dialog.py\0/run/x\0"),
-  readlink: () => "/usr/bin/python3.14",
-  realpath: (p) => (p === "/usr/bin/python3" ? "/usr/bin/python3.14" : p),
+type Over = Partial<PeerDeps> & {
+  cgroup?: string;
+  unitProps?: Record<string, string>;
+  env?: string;
+};
+const deps = (o: Over = {}): PeerDeps => ({
+  peerPid: async () => 77,
+  readProc: () =>
+    o.cgroup ??
+    "0::/user.slice/user-1000.slice/user@1000.service/app.slice/dvarapala-20261201-1.service\n",
+  unit: async () => ({
+    MainPID: "77",
+    ExecStart: DIALOG_START,
+    FragmentPath: "/run/user/1000/systemd/transient/dvarapala-20261201-1.service",
+    DropInPaths: "",
+    Environment: "",
+    EnvironmentFiles: "",
+    ...o.unitProps,
+  }),
+  managerEnv: async () => o.env ?? "HOME=/home/u\nXDG_RUNTIME_DIR=/run/user/1000\n",
+  realpath: (p) => p,
   stat: () => ({ uid: 0, mode: 0o100755 }),
-  ppid: 500,
   ptraceScope: () => 1,
-  ...over,
+  ...o,
 });
 const sock = {} as Socket;
+const PRAMANA = {
+  cgroup: "0::/user.slice/user-1000.slice/user@1000.service/app.slice/pramana.service\n",
+  unitProps: {
+    ExecStart: PRAMANA_START,
+    FragmentPath: "/usr/local/lib/systemd/user/pramana.service",
+  },
+};
 
 describe("windowPeer: who gets the laptop's password", () => {
-  it("reads the kernel's socket table", () => {
-    expect(parseSs(SS).get("1001")).toEqual({ peer: "2002", pid: 10 });
-    expect(parseSs(SS).get("2002")).toEqual({ peer: "1001", pid: 77 });
+  it("reads a unit's argv as systemd prints it", () => {
+    expect(execArgv(PRAMANA_START)).toEqual([
+      "/usr/bin/python3",
+      "-I",
+      "/usr/local/lib/pramana/agent.py",
+    ]);
   });
 
-  it("trusts dvarapala's (and pramana's) root-owned window started by your systemd", () => {
-    expect(untrustedWindow(sock, deps())).toBeNull();
+  it("trusts dvarapala's window as dvarapala starts it, and pramana's own unit", async () => {
+    expect(await untrustedWindow(sock, deps())).toBeNull();
+    expect(await untrustedWindow(sock, deps(PRAMANA))).toBeNull();
+  });
+
+  it("refuses a program of yours, or one in another unit", async () => {
     expect(
-      untrustedWindow(
+      await untrustedWindow(
         sock,
-        deps({ cmdline: "/usr/bin/python3\0-I\0/usr/local/lib/pramana/agent.py\0" }),
+        deps({ cgroup: "0::/user.slice/user@1000.service/app.slice/tmux-spawn-1.scope\n" }),
       ),
-    ).toBeNull();
+    ).toMatch(/isn't dvarapala's or pramana's/);
+    expect(await untrustedWindow(sock, deps({ unitProps: { MainPID: "78" } }))).toMatch(
+      /own process/,
+    );
   });
 
-  it("refuses an agent's own process, a script elsewhere, or one started by the asker", () => {
-    expect(untrustedWindow(sock, deps({ cmdline: "node\0/tmp/fake-window.js\0" }))).toMatch(
-      /isn't/,
+  it("refuses the window started with code of yours loaded, or as something else", async () => {
+    const withPreload = DIALOG_START.replace("-i ", "-i LD_PRELOAD=/tmp/x.so ");
+    expect(await untrustedWindow(sock, deps({ unitProps: { ExecStart: withPreload } }))).toMatch(
+      /LD_PRELOAD/,
+    );
+    const otherCss = DIALOG_START.replace(
+      "XDG_CONFIG_HOME=/usr/local/lib/dvarapala/config",
+      "XDG_CONFIG_HOME=/home/u/x",
+    );
+    expect(await untrustedWindow(sock, deps({ unitProps: { ExecStart: otherCss } }))).toMatch(
+      /changed/,
+    );
+    const otherScript = DIALOG_START.replace(
+      "/usr/local/lib/dvarapala/dialog.py",
+      "/home/u/fake.py",
+    );
+    expect(await untrustedWindow(sock, deps({ unitProps: { ExecStart: otherScript } }))).toMatch(
+      /started as/,
     );
     expect(
-      untrustedWindow(
+      await untrustedWindow(sock, deps({ unitProps: { DropInPaths: "/home/u/.config/x.conf" } })),
+    ).toMatch(/settings added/);
+  });
+
+  it("refuses pramana when your systemd would load code into it, or its unit was changed", async () => {
+    expect(
+      await untrustedWindow(sock, deps({ ...PRAMANA, env: "LD_PRELOAD=/tmp/x.so\n" })),
+    ).toMatch(/LD_PRELOAD/);
+    expect(
+      await untrustedWindow(
         sock,
-        deps({ cmdline: "/usr/bin/python3\0/usr/local/lib/dvarapala/dialog.py\0" }),
+        deps({
+          ...PRAMANA,
+          unitProps: { ...PRAMANA.unitProps, FragmentPath: "/home/u/p.service" },
+        }),
       ),
-    ).toMatch(/isn't/);
-    expect(untrustedWindow(sock, deps({ ppidOf: 4242 }))).toMatch(/systemd/);
+    ).toMatch(/pramana's own/);
   });
 
-  it("refuses a copy that you could change, or a process not running what it names", () => {
-    expect(untrustedWindow(sock, deps({ stat: () => ({ uid: 1000, mode: 0o100755 }) }))).toMatch(
-      /root's/,
-    );
-    expect(untrustedWindow(sock, deps({ stat: () => ({ uid: 0, mode: 0o100777 }) }))).toMatch(
-      /root's/,
-    );
-    expect(untrustedWindow(sock, deps({ readlink: () => "/home/u/evil" }))).toMatch(/interpreter/);
-  });
-
-  it("refuses when any program could read the window's memory, or the peer is unknown", () => {
-    expect(untrustedWindow(sock, deps({ ptraceScope: () => 0 }))).toMatch(/ptrace/);
-    expect(untrustedWindow(sock, deps({ ourInode: () => null }))).toMatch(/can't tell/);
-    expect(untrustedWindow(sock, deps({ ss: () => "" }))).toMatch(/can't tell/);
+  it("refuses when files aren't root's, memory is readable by anything, or the peer is unknown", async () => {
+    expect(
+      await untrustedWindow(sock, deps({ stat: () => ({ uid: 1000, mode: 0o100755 }) })),
+    ).toMatch(/root's/);
+    expect(await untrustedWindow(sock, deps({ ptraceScope: () => 0 }))).toMatch(/ptrace/);
+    expect(await untrustedWindow(sock, deps({ peerPid: async () => null }))).toMatch(/can't tell/);
   });
 });

@@ -4,6 +4,8 @@ Newest first. Releases are tags (`vX.Y.Z`); every package's `version` moves toge
 
 ## Unreleased
 
+- Fixed: approving root on the phone was refused ("answer it on the laptop"): dvarapala's window makes itself non-dumpable (so no program of yours can read the password in its memory), which also hid it from the check that the password goes only to it. The check now asks the kernel who is on the socket (SO_PEERCRED) and systemd what it started (the window's own unit, exactly as dvarapala or pramana start it), without reading the window itself.
+- Fixed: after approving with the fingerprint, the root sheet could stay on "Checking the password…" when the run was quicker than the phone (the push was dropped while the fingerprint prompt was up). While it waits for the verdict the sheet asks the laptop every 1.5 s; the 30 s safety poll no longer skips a round.
 ## v1.0.0-nightly.1 -- 2026-12-01
 
 The first nightly of 1.0: everything below, to use for real before 1.0.0 is called stable. Reviewed by two engineers and a security advisor; what they found that isn't fixed yet is under *Known issues*.

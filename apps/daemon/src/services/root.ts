@@ -216,7 +216,9 @@ export class RootBridge {
     private readonly answersPath: string | null = null,
     private readonly logPath: string = DVARAPALA_LOG,
     /** Who may be given the laptop's password (windowPeer.ts); null when trusted. */
-    private readonly untrusted: (socket: Socket) => string | null = untrustedWindow,
+    private readonly untrusted: (
+      socket: Socket,
+    ) => string | null | Promise<string | null> = untrustedWindow,
   ) {
     try {
       if (answersPath)
@@ -756,7 +758,7 @@ export class RootBridge {
     // The password goes only to a real approval window (dvarapala's, pramana's),
     // never to whatever program sent the request (an agent could, to harvest it).
     if (approve && needsPassword) {
-      const why = this.untrusted(r.socket);
+      const why = await this.untrusted(r.socket);
       if (why) {
         this.log(`refused to send the password for ${r.requester}'s request: ${why}`);
         throw new TRPCError({
