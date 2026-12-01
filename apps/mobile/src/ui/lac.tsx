@@ -384,6 +384,10 @@ const BTN = {
   solid: { bg: k.text, fg: k.ink, border: "transparent" },
   plain: { bg: k.plum, fg: k.text, border: k.line2 },
   danger: { bg: k.rose, fg: k.onRose, border: "transparent" },
+  /** A yes that sends something (approve): green, tinted. */
+  go: { bg: `${k.sage}29`, fg: k.sage, border: `${k.sage}73` },
+  /** A no beside it: red, outlined. */
+  deny: { bg: "transparent", fg: k.rose, border: `${k.rose}73` },
 };
 
 /** A full-width button (the prototype's .btn). */

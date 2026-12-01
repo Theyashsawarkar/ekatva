@@ -6,6 +6,7 @@
 import { type Ntfy, toB64u } from "@ekatva/link";
 import { Journal, type PhoneServices } from "@ekatva/protocol";
 import { type NativeApps, PhoneApps } from "./apps";
+import type { PhoneStorageInfo } from "./files";
 import { type Fs, PhoneFiles } from "./files";
 import type { KV } from "./kv";
 import { Laptops } from "./laptops";
@@ -23,6 +24,8 @@ export interface Platform {
   fs: Fs;
   /** The folders shared with the laptop; the first is "~". */
   roots(): Promise<string[]>;
+  /** The storage by kind (the native module; absent in tests and older builds). */
+  storage?: () => Promise<PhoneStorageInfo | null>;
   undoDir: string;
   device: DeviceApi;
   open: Opener;
@@ -115,7 +118,7 @@ export class Session {
     // unlock (that decrypted and hashed the whole history before the first screen).
     // Copies of laptops' logs this phone kept before: the laptop keeps its own; read it there.
     for (const l of laptops.all()) void p.lines(`log-${l.key}`).remove?.();
-    const files = new PhoneFiles(p.fs, await p.roots(), p.undoDir);
+    const files = new PhoneFiles(p.fs, await p.roots(), p.undoDir, p.storage);
     const share = new PhoneShareInbox(p.fs, p.shareHost ?? noShare);
     let link: LinkManager | null = null;
     const apps = new PhoneApps(

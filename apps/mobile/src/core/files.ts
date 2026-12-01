@@ -3,7 +3,15 @@
  * nothing destroyed: deletes and overwrites go to the undo store first.
  * Over an abstract filesystem (Expo's in the app, a Map in tests).
  */
-import type { Done, FileAccess, FileEntry, FileService, Undo } from "@ekatva/protocol";
+import type {
+  Done,
+  FileAccess,
+  FileEntry,
+  FileKind,
+  FileService,
+  FilesOverview,
+  Undo,
+} from "@ekatva/protocol";
 import { TRPCError } from "@trpc/server";
 
 export interface FsStat {
@@ -46,6 +54,16 @@ export function normalize(p: string): string {
 
 const inside = (p: string, dir: string) => p === dir || p.startsWith(`${dir}/`);
 
+/** The phone's storage by kind (the native module's storageKinds). */
+export interface PhoneStorageInfo {
+  total: number;
+  free: number;
+  root: string;
+  kinds: { kind: FileKind; bytes: number; count: number }[];
+  recent?: { path: string; name: string; size: number; at: number }[];
+  limited?: boolean;
+}
+
 export class PhoneFiles implements FileService {
   private n = 0;
 
@@ -54,7 +72,40 @@ export class PhoneFiles implements FileService {
     /** Shared folders; the first is "~". */
     private readonly roots: string[],
     private readonly undoDir: string,
+    private readonly storage?: () => Promise<PhoneStorageInfo | null>,
   ) {}
+
+  /**
+   * The phone's storage for the laptop (Darpaṇa's Files, 2026-12-01): its
+   * size and free space, each kind's size, and the newest files inside the
+   * shared folders (as "~/…" paths). Kinds are left out without all-files
+   * access (they'd all read empty).
+   */
+  async overview(_a: FileAccess): Promise<FilesOverview> {
+    const s = await this.storage?.().catch(() => null);
+    if (!s) return { disk: null, recent: [] };
+    const home = this.roots[0] ?? s.root;
+    const recent: FileEntry[] = (s.recent ?? [])
+      .filter((f) => f.path.startsWith(`${s.root}/`))
+      .map((f) => ({
+        name: f.name,
+        path: `~${f.path.slice(s.root.length)}`,
+        kind: "file" as const,
+        size: f.size,
+        mtime: f.at,
+      }))
+      .filter((f) => this.roots.some((r) => inside(normalize(`${home}${f.path.slice(1)}`), r)));
+    return {
+      disk: { total: s.total, free: s.free },
+      recent,
+      kinds: s.limited
+        ? null
+        : {
+            at: Date.now(),
+            items: s.kinds.map(({ kind, bytes, count }) => ({ kind, bytes, count })),
+          },
+    };
+  }
 
   private resolve(input: string): string {
     if (input.includes("\0")) throw new TRPCError({ code: "FORBIDDEN", message: "bad path" });

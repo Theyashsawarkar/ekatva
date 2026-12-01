@@ -475,6 +475,9 @@ export function platform(onAlert: (m: string) => void): Platform {
     lines,
     fs,
     roots,
+    // The storage by kind, for the laptop's Files (an older build: none).
+    storage: async () =>
+      typeof phone?.storageKinds === "function" ? ((await phone.storageKinds()) as never) : null,
     undoDir: new Directory(Paths.document, "undo").uri.replace(/^file:\/\//, "").replace(/\/$/, ""),
     device,
     open,

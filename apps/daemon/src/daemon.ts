@@ -539,9 +539,11 @@ export class Daemon {
             ? `${r.requester} wants admin rights`
             : root
               ? `${r.requester} wants root`
-              : `${r.requester} wants to run ${n === 1 ? "a command" : `${n} commands`} as you`;
+              : n
+                ? `${r.requester} wants to run ${n === 1 ? "a command" : `${n} commands`} as you`
+                : `${r.requester} asks for ${r.secrets?.length === 1 ? `your ${r.secrets[0]?.what}` : "secrets"}`;
         const counts =
-          r.via === "polkit"
+          r.via === "polkit" || !n
             ? ""
             : `${n} command${n === 1 ? "" : "s"}${root && root < n ? ` · ${root} as root` : ""}`;
         for (const p of this.rootPhones())
@@ -1181,7 +1183,8 @@ export class Daemon {
       root: {
         pending: async () => this.root.list(),
         changes: (signal) => this.root.changes(signal),
-        respond: (id, approve, password, allow) => this.root.respond(id, approve, password, allow),
+        respond: (id, approve, password, allow, secrets) =>
+          this.root.respond(id, approve, password, allow, secrets),
         history: () => this.root.history(),
       },
       notifications: {

@@ -322,6 +322,12 @@ export const RootRequest = z.object({
     .default([]),
   /** The window's own id: its entry in the history, once it ends. */
   ref: z.string().nullable().optional(),
+  /**
+   * Secrets it asks for (an API token…): what each is, why, and where it
+   * will be saved. Typed on the phone, they go only to dvarapala's window,
+   * which saves them as if typed there; never logged. (Older windows: none.)
+   */
+  secrets: z.array(z.object({ what: z.string(), why: z.string(), path: z.string() })).optional(),
 });
 export type RootRequest = z.infer<typeof RootRequest>;
 
@@ -693,6 +699,8 @@ export interface LaptopServices {
       approve: boolean,
       password: string | null,
       allow: number[] | null,
+      /** The secrets the request asks for, typed on the phone (in order). */
+      secrets?: string[] | null,
     ): Promise<Done<null>>;
     /** The latest finished requests, newest first. */
     history(): Promise<RootHistoryEntry[]>;
@@ -1313,12 +1321,20 @@ const root = api.router({
         approve: z.boolean(),
         password: z.string().max(1024).nullable().default(null),
         allow: z.array(z.number().int().min(0)).max(64).nullable().default(null),
+        /** The secrets asked for, in order (the log never keeps them: "secrets" is redacted). */
+        secrets: z.array(z.string().min(1).max(16_384)).max(5).nullable().default(null),
       }),
     )
     .mutation(async ({ ctx, input }) =>
       done(
         ctx,
-        await rootService(ctx).respond(input.id, input.approve, input.password, input.allow),
+        await rootService(ctx).respond(
+          input.id,
+          input.approve,
+          input.password,
+          input.allow,
+          input.secrets,
+        ),
       ),
     ),
 });

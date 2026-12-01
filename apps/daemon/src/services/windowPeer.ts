@@ -160,8 +160,14 @@ function realDeps(): PeerDeps {
     peerPid: (socket) =>
       new Promise((resolve) => {
         try {
+          // The socket's fd as a number: the child gets a copy of the descriptor
+          // and Node keeps the socket as it is. (Passing the socket itself, as
+          // the first version did, made Node stop reading it: the window's
+          // "done" never arrived and the request stayed "checking" for good.)
+          const fd = (socket as unknown as { _handle?: { fd?: number } })._handle?.fd;
+          if (typeof fd !== "number" || fd < 0) return resolve(null);
           const p = spawn("/usr/bin/python3", ["-I", "-c", PEERCRED], {
-            stdio: ["ignore", "pipe", "ignore", socket],
+            stdio: ["ignore", "pipe", "ignore", fd],
             timeout: 3000,
           });
           let out = "";

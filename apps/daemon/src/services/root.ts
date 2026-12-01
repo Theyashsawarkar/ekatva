@@ -86,6 +86,8 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : n
 const stateOf = (v: unknown): MergeAsk["review"]["state"] =>
   v === "ok" || v === "no" || v === "wait" ? v : "none";
 const METHODS: readonly MergeMethod[] = ["squash", "merge", "rebase"];
+/** A root request with no word from its window this long is dropped (dvarapala's limit + 1 min). */
+const ROOT_STALE_MS = 11 * 60_000;
 /** What sangam-ask says of a phone's answer (or "unknown": it said nothing). */
 type Reply = "took" | "late" | "failed" | "unknown";
 /** How long a phone's merge answer waits to hear whether sangam took it. */
@@ -431,7 +433,18 @@ export class RootBridge {
           }))
       : [];
     const via = msg.via === "polkit" ? "polkit" : "anumati";
-    if (!commands.length && via === "anumati") {
+    // Secrets asked (dvarapala's, typed on the phone): what, why, where (no values here).
+    const secrets = Array.isArray(msg.secrets)
+      ? (msg.secrets as { what?: unknown; why?: unknown; path?: unknown }[])
+          .filter((x) => typeof x?.path === "string")
+          .slice(0, 5)
+          .map((x) => ({
+            what: String(x.what ?? "a secret").slice(0, 80),
+            why: String(x.why ?? "").slice(0, 500),
+            path: String(x.path).slice(0, 1024),
+          }))
+      : [];
+    if (!commands.length && !secrets.length && via === "anumati") {
       socket.destroy();
       return null;
     }
@@ -451,8 +464,20 @@ export class RootBridge {
       socket,
       ext: typeof msg.id === "string" ? msg.id.slice(0, 100) : null,
       phoneTried: false,
+      ...(secrets.length ? { secrets } : {}),
     };
     this.pending.set(id, r);
+    // A safety net: past dvarapala's own limit (10 minutes, then it answers no
+    // itself) and a minute more, a request still here is dropped, so nothing
+    // (a window that hung, a socket never read) can keep a sheet up for good.
+    const t = setTimeout(() => {
+      if (this.pending.get(id) !== r) return;
+      this.log(`root request from ${r.requester} dropped: no word from its window in 11 minutes`);
+      this.remove(id);
+      socket.end();
+    }, ROOT_STALE_MS);
+    t.unref?.();
+    socket.once("close", () => clearTimeout(t));
     this.log(`root request from ${r.requester} (${r.via}): waiting on the laptop and the phone`);
     this.emit();
     this.onNew(this.view(r));
@@ -732,6 +757,7 @@ export class RootBridge {
     approve: boolean,
     password: string | null,
     allow: number[] | null,
+    secrets: string[] | null = null,
   ): Promise<Done<null>> {
     const r = this.pending.get(id);
     if (!r)
@@ -753,11 +779,15 @@ export class RootBridge {
     const needsPassword = r.via === "polkit" || chosen.some((i) => r.commands[i]?.as !== "user");
     if (approve && needsPassword && !password)
       throw new TRPCError({ code: "BAD_REQUEST", message: "approving needs your password" });
-    if (approve && r.via === "anumati" && !chosen.length)
+    const asked = r.secrets?.length ?? 0;
+    if (approve && asked && (secrets?.length !== asked || secrets.some((x) => !x)))
+      throw new TRPCError({ code: "BAD_REQUEST", message: "type each secret it asks for" });
+    if (approve && r.via === "anumati" && !chosen.length && !asked)
       throw new TRPCError({ code: "BAD_REQUEST", message: "choose at least one command" });
-    // The password goes only to a real approval window (dvarapala's, pramana's),
-    // never to whatever program sent the request (an agent could, to harvest it).
-    if (approve && needsPassword) {
+    // The password and the secrets go only to a real approval window
+    // (dvarapala's, pramana's), never to whatever program sent the request
+    // (an agent could, to harvest them).
+    if (approve && (needsPassword || asked)) {
       const why = await this.untrusted(r.socket);
       if (why) {
         this.log(`refused to send the password for ${r.requester}'s request: ${why}`);
@@ -772,6 +802,7 @@ export class RootBridge {
       approve,
       allow: chosen,
       ...(approve && needsPassword ? { password } : {}),
+      ...(approve && asked ? { secrets } : {}),
     });
     r.socket.write(`${line}\n`);
     r.phoneTried = true;

@@ -155,6 +155,37 @@ describe("root approvals from the phone", () => {
     await strict.close();
   });
 
+  it("carries the secrets typed on the phone to the window, and only with each one", async () => {
+    const w = await window({
+      id: "r9",
+      via: "anumati",
+      requester: "claude",
+      reason: "set up the DNS",
+      commands: [],
+      secrets: [
+        {
+          what: "Cloudflare DNS token",
+          why: "point the domain",
+          path: "~/.config/cloudflare/token",
+        },
+      ],
+    });
+    await until(() => bridge.list().length === 1);
+    const [r] = bridge.list();
+    expect(r?.secrets).toEqual([
+      { what: "Cloudflare DNS token", why: "point the domain", path: "~/.config/cloudflare/token" },
+    ]);
+    await expect(bridge.respond(r?.id ?? "", true, null, [], [])).rejects.toThrow(/each secret/);
+    await bridge.respond(r?.id ?? "", true, null, [], ["made-up-token-123"]);
+    await until(() => w.got.length === 1);
+    expect(w.got[0]).toEqual({
+      t: "answer",
+      approve: true,
+      allow: [],
+      secrets: ["made-up-token-123"],
+    });
+  });
+
   it("drops the request when the window goes away, and refuses stale answers", async () => {
     const w = await window({
       via: "anumati",

@@ -1,7 +1,7 @@
 import type { RootRequest } from "@ekatva/protocol";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { TextInput, View } from "react-native";
+import { Pressable, TextInput, View } from "react-native";
 import { LaptopPasswords } from "../../core/vault";
 import { vaultBox } from "../../platform";
 import { errorText } from "../../ui/errors";
@@ -66,6 +66,15 @@ export default function Root() {
   // "saved": the fingerprint sends the kept password; "type": typed here.
   const [mode, setMode] = useState<"saved" | "type">(vaultBox ? "saved" : "type");
   const [password, setPassword] = useState("");
+  /** The secrets it asks for, as typed here (S1), and which are shown. */
+  const [secrets, setSecrets] = useState<string[]>([]);
+  const [shown, setShown] = useState<Set<number>>(new Set());
+  const askedCount = r?.secrets?.length ?? 0;
+  useEffect(() => {
+    setSecrets((now) =>
+      now.length === askedCount ? now : Array.from({ length: askedCount }, () => ""),
+    );
+  }, [askedCount]);
   const [keep, setKeep] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -174,8 +183,17 @@ export default function Root() {
     if (!client) return;
     setBusy(true);
     setError(null);
+    // The secrets go with a yes only (to dvarapala's checked window, never logged).
+    const given = approve && r.secrets?.length ? secrets.slice(0, r.secrets.length) : null;
     try {
-      await client.root.respond.mutate({ id: r.id, approve, password: pw, allow: ticked });
+      await client.root.respond.mutate({
+        id: r.id,
+        approve,
+        password: pw,
+        allow: ticked,
+        secrets: given,
+      });
+      if (given) setSecrets([]);
     } catch (e) {
       setError(errorText(e));
       sent.current = null;
@@ -185,14 +203,13 @@ export default function Root() {
 
   const run = async () => {
     if (!rootTicked) {
-      // Commands as you need no password, but still the fingerprint: they
-      // run with all your rights.
-      if (
-        !(await confirm(
-          `Run ${ticked.length === 1 ? "this command" : `${ticked.length} commands`} as you?`,
-        ))
-      )
-        return;
+      // Commands as you, or only secrets: no password, but still the
+      // fingerprint (they run with all your rights; a secret is yours).
+      const saving = r.secrets?.length ?? 0;
+      const ask = !ticked.length
+        ? `Save ${saving === 1 ? `your ${r.secrets?.[0]?.what}` : `${saving} secrets`} on ${name}?`
+        : `Run ${ticked.length === 1 ? "this command" : `${ticked.length} commands`} as you${saving ? " and save the secrets" : ""}?`;
+      if (!(await confirm(ask))) return;
       sent.current = { saved: false, typed: null };
       return respond(true, null);
     }
@@ -220,42 +237,143 @@ export default function Root() {
     await respond(true, pw);
   };
 
-  const title = polkit
-    ? `${r.requester} wants admin rights`
+  const asked = r.secrets ?? [];
+  const secretsFilled = asked.every((_, i) => !!secrets[i]);
+  const touches = touchesOf(r.commands.filter((_, i) => !off.has(i)).map((c) => c.cmd));
+  const n = ticked.length;
+  const what = polkit
+    ? "admin rights"
     : rootCount
-      ? `${r.requester} wants root`
-      : `${r.requester} wants to run ${r.commands.length === 1 ? "a command" : "commands"}`;
+      ? "root"
+      : asked.length && !r.commands.length
+        ? asked.length === 1
+          ? "a secret"
+          : "secrets"
+        : "commands as you";
   const glyph: { icon: IconName; color: string } = anyRoot
     ? { icon: "shield", color: k.rose }
-    : { icon: "term", color: k.steel };
-  const n = ticked.length;
+    : asked.length
+      ? { icon: "key", color: k.amber }
+      : { icon: "term", color: k.steel };
+  const approveLabel =
+    asked.length && !n ? `Save on ${name}` : asked.length ? "Save and approve" : `Approve ${n}`;
 
   return (
     <Sheet>
-      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, marginBottom: 10 }}>
+      {/* R2: who and what in one line, the reason under it, the time on the right. */}
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, marginBottom: 8 }}>
         <Glyph name={glyph.icon} color={glyph.color} size={42} radius={13} />
         <View style={{ flex: 1 }}>
-          <Txt display w="700" size={23} style={{ letterSpacing: -0.46, marginTop: 2 }}>
-            {title}
+          <Txt display w="700" size={19} style={{ letterSpacing: -0.3, marginTop: 1 }} lines={2}>
+            {r.requester} · {what} on {name}
           </Txt>
-          <Txt size={12.5} color={k.sub} style={{ marginTop: 3 }}>
-            On {name}, through {polkit ? "pramana" : "dvarapala"}
-            {open || r.state === "checking" ? (
-              <Txt size={12.5} color={left < 60_000 ? k.rose : k.sub}>
-                {" "}
-                · {clock(left)} left
-              </Txt>
-            ) : null}
-          </Txt>
+          {r.reason ? (
+            <Txt size={13.5} color={k.sub} style={{ marginTop: 3, lineHeight: 19 }}>
+              {r.reason}
+            </Txt>
+          ) : null}
         </View>
+        {open || r.state === "checking" ? (
+          <Txt size={12.5} color={left < 60_000 ? k.rose : k.sub} style={{ marginTop: 4 }}>
+            {clock(left)}
+          </Txt>
+        ) : null}
       </View>
-      {r.reason ? (
-        <Txt size={15} style={{ lineHeight: 22, marginBottom: 8 }}>
-          “{r.reason}”
-        </Txt>
+
+      {touches.length ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 4 }}>
+          {touches.map((t) => (
+            <View
+              key={t.label}
+              style={{
+                borderWidth: 1,
+                borderColor: t.risky ? `${k.rose}66` : `${k.amber}66`,
+                borderRadius: 99,
+                paddingHorizontal: 10,
+                paddingVertical: 4,
+              }}
+            >
+              <Txt size={11.5} color={t.risky ? k.rose : k.amber}>
+                {t.label}
+              </Txt>
+            </View>
+          ))}
+        </View>
       ) : null}
 
       <State r={r} name={name} />
+
+      {/* S1: each secret it asks for: what, why, where it goes, typed here. */}
+      {asked.map((sec, i) => (
+        <View
+          key={`${sec.path}\u0000${sec.what}`}
+          style={{
+            borderWidth: 1,
+            borderColor: `${k.amber}59`,
+            borderRadius: 16,
+            padding: 13,
+            marginTop: 8,
+            gap: 6,
+          }}
+        >
+          <Txt w="600" size={14.5}>
+            {sec.what}
+          </Txt>
+          {sec.why ? (
+            <Txt size={12.5} color={k.sub} style={{ lineHeight: 18 }}>
+              {sec.why}
+            </Txt>
+          ) : null}
+          <Txt size={11.5} color={k.mute}>
+            Saved to{" "}
+            <Txt mono size={11.5} color={k.sub}>
+              {sec.path}
+            </Txt>
+            , readable only by you; {r.requester} never sees it
+          </Txt>
+          {open ? (
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 10,
+                borderWidth: 1,
+                borderColor: k.line2,
+                borderRadius: 14,
+                paddingHorizontal: 14,
+                height: 48,
+                marginTop: 2,
+              }}
+            >
+              <Icon name="key" size={17} color={k.amber} />
+              <TextInput
+                value={secrets[i] ?? ""}
+                onChangeText={(v) => setSecrets((all) => all.map((x, j) => (j === i ? v : x)))}
+                secureTextEntry={!shown.has(i)}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="Type or paste it"
+                placeholderTextColor={k.mute}
+                accessibilityLabel={sec.what}
+                style={{ flex: 1, color: k.text, fontFamily: font.body, fontSize: 15, padding: 0 }}
+              />
+              <Pressable
+                onPress={() => {
+                  const next = new Set(shown);
+                  if (next.has(i)) next.delete(i);
+                  else next.add(i);
+                  setShown(next);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={shown.has(i) ? "Hide it" : "Show it"}
+                hitSlop={8}
+              >
+                <Icon name={shown.has(i) ? "eyeOff" : "eye"} size={18} color={k.sub} />
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+      ))}
 
       {(["root", "user"] as const).map((as) => {
         const list = r.commands.map((c, i) => ({ c, i })).filter(({ c }) => c.as === as);
@@ -266,7 +384,7 @@ export default function Root() {
               size={11}
               w="600"
               color={as === "root" ? k.rose : k.steel}
-              style={{ letterSpacing: 0.8, marginTop: 14, marginBottom: 2, marginLeft: 2 }}
+              style={{ letterSpacing: 0.8, marginTop: 12, marginBottom: 2, marginLeft: 2 }}
             >
               {as === "root" ? (polkit ? "ADMIN RIGHTS" : "AS ROOT · RUN FROM /") : "AS YOU"}
             </Txt>
@@ -282,7 +400,7 @@ export default function Root() {
                     alignItems: "flex-start",
                     gap: 12,
                     borderWidth: 1,
-                    borderColor: k.line,
+                    borderColor: as === "root" ? `${k.rose}59` : k.line,
                     borderRadius: 16,
                     paddingVertical: 11,
                     paddingHorizontal: 13,
@@ -302,7 +420,7 @@ export default function Root() {
                     label={`Run: ${c.why || c.cmd}`}
                   />
                   <View style={{ flex: 1 }}>
-                    <Txt w="600" size={14.5}>
+                    <Txt w="600" size={14}>
                       {c.why || "No reason given"}
                     </Txt>
                     <Txt
@@ -331,7 +449,7 @@ export default function Root() {
         <>
           {rootTicked && mode === "type" ? (
             <>
-              <Txt size={13} color={k.sub} style={{ marginTop: 16 }}>
+              <Txt size={13} color={k.sub} style={{ marginTop: 14 }}>
                 {name}'s password (your sudo password there)
               </Txt>
               <View
@@ -379,11 +497,6 @@ export default function Root() {
                 </View>
               ) : null}
             </>
-          ) : rootTicked ? (
-            <Txt size={13} color={k.sub} style={{ marginTop: 16, lineHeight: 19 }}>
-              Your fingerprint sends {name}'s password, kept on this phone behind it (the same one
-              Unlock uses).
-            </Txt>
           ) : null}
           {r.state === "wrong" && !error ? (
             <Txt size={13} color={k.rose} style={{ marginTop: 8 }}>
@@ -396,16 +509,38 @@ export default function Root() {
               {error}
             </Txt>
           ) : null}
-          <Btn
-            label={`${rootTicked && mode === "saved" ? "Use fingerprint: " : ""}Run ${n} command${n === 1 ? "" : "s"}${rootTicked ? "" : " as you"}`}
-            kind={rootTicked ? "danger" : "solid"}
-            onPress={() => void run()}
-            disabled={!n || !client || (rootTicked && mode === "type" && !password)}
-            busy={busy}
-          />
-          <Btn label="Deny" onPress={() => void respond(false, null)} disabled={busy || !client} />
-          {mode === "saved" && rootTicked ? (
-            <Btn label="Type the password instead" onPress={() => setMode("type")} />
+          {/* R2: Deny | Approve N, side by side; what the fingerprint does under them. */}
+          <View style={{ flexDirection: "row", gap: 10, marginTop: 14 }}>
+            <Btn
+              label="Deny"
+              kind="deny"
+              onPress={() => void respond(false, null)}
+              disabled={busy || !client}
+              style={{ flex: 1, marginTop: 0 }}
+            />
+            <Btn
+              label={approveLabel}
+              kind="go"
+              onPress={() => void run()}
+              disabled={
+                (!n && !asked.length) ||
+                !secretsFilled ||
+                !client ||
+                (rootTicked && mode === "type" && !password)
+              }
+              busy={busy}
+              style={{ flex: 1.6, marginTop: 0 }}
+            />
+          </View>
+          {rootTicked && mode === "saved" ? (
+            <Pressable onPress={() => setMode("type")} accessibilityRole="button" hitSlop={6}>
+              <Txt size={12.5} color={k.sub} align="center" style={{ marginTop: 10 }}>
+                Your fingerprint sends {name}'s kept password ·{" "}
+                <Txt size={12.5} color={k.brass2}>
+                  type it instead
+                </Txt>
+              </Txt>
+            </Pressable>
           ) : null}
         </>
       ) : r.state === "checking" && r.by === "phone" ? (
@@ -415,6 +550,38 @@ export default function Root() {
       ) : null}
     </Sheet>
   );
+}
+
+/**
+ * What the commands touch, read from them (R2's chips): red for what can't
+ * be taken back (removing files, disks, users and permissions), amber for the
+ * rest worth knowing (packages, network, services, system files).
+ */
+export function touchesOf(cmds: string[]): { label: string; risky: boolean }[] {
+  const all = cmds.join("\n");
+  const has = (re: RegExp) => re.test(all);
+  const out: { label: string; risky: boolean }[] = [];
+  if (has(/\b(rm|rmdir|shred|unlink)\b|\bfind\b[^\n]*-delete/))
+    out.push({ label: "removes files", risky: true });
+  if (has(/\b(mkfs\S*|dd|fdisk|parted|wipefs|mount|umount|cryptsetup)\b/))
+    out.push({ label: "disks", risky: true });
+  if (has(/\b(chmod|chown|chgrp|useradd|usermod|userdel|passwd|visudo|setfacl)\b|sudoers/))
+    out.push({ label: "users & permissions", risky: true });
+  if (
+    has(
+      /\b(pacman|yay|paru|apt|apt-get|dnf|zypper|pip|pipx|npm|pnpm|cargo|flatpak|snap)\b[^\n]*\b(-S|install|add|-U|update|upgrade)\b/,
+    )
+  )
+    out.push({ label: "installs packages", risky: false });
+  if (has(/\b(pacman|yay|apt|apt-get|dnf)\b[^\n]*(-R|remove|purge|uninstall)/))
+    out.push({ label: "removes packages", risky: true });
+  if (has(/\b(curl|wget|git (clone|pull|fetch)|ssh|scp|rsync)\b|pacman -S\w*y/))
+    out.push({ label: "network", risky: false });
+  if (has(/\b(systemctl|service|journalctl --vacuum)\b/))
+    out.push({ label: "services", risky: false });
+  if (has(/(\s|>|tee\s+)\/(etc|usr|boot|var\/lib)\//))
+    out.push({ label: "system files", risky: false });
+  return out;
 }
 
 /** Where it stands, when someone answered (here or on the laptop). */
