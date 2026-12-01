@@ -163,6 +163,12 @@ impl Receiver {
         }
         let port = frame[0];
         let more = frame[1] & MORE != 0;
+        // Each port's message up to MAX_ASSEMBLED, and all of them together up
+        // to twice that (256 ports at 16 MB each would be 4 GB, 2026-12-01).
+        let held: usize = self.partial.values().map(Vec::len).sum();
+        if held + (n - HEADER) > 2 * MAX_ASSEMBLED {
+            return Err(proto("message too large"));
+        }
         let part = self.partial.entry(port).or_default();
         if part.len() + (n - HEADER) > MAX_ASSEMBLED {
             return Err(proto("message too large"));

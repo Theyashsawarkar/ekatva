@@ -55,6 +55,20 @@ leaves.
 ekatva agents
 ```
 
+## Merging a pull request
+
+When an agent asks [sangam](https://github.com/Theyashsawarkar/sangam) to
+merge a pull request, the request opens on your phone as a sheet from the
+bottom, as well as sangam's popup on the laptop; the first answer wins. It
+shows only what decides it: the PR, which branch goes into which, the latest
+commit, every check with its state (a failed one opens its log), the review
+and conflicts. Answer with **Deny**, **Merge** (as the agent asked) or
+**Squash merge** instead; every yes (a merge, a comment, a review) asks for
+your fingerprint, and the sheet goes at once. The first answer, here or on the
+laptop, is the one that counts: a later one is told it came too late, and past
+its 10 minutes the request expires on both. When the PR isn't ready (a check failed, a review is missing), the
+merge buttons rest and say why. It needs the `agents` permission.
+
 ## How it stays live
 
 While a phone (or the laptop's window) watches the list, tmux says when it

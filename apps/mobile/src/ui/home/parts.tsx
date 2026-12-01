@@ -163,7 +163,7 @@ export const h = StyleSheet.create({
   dotBox: { width: 9, height: 9, alignItems: "center", justifyContent: "center" },
   dotRing: { position: "absolute", width: 17, height: 17, borderRadius: 99 },
   dot: { width: 9, height: 9, borderRadius: 99 },
-  wide: { height: 78, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", gap: 12 },
+  wide: { height: 64, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", gap: 12 },
   wideIcon: {
     width: 42,
     height: 42,
@@ -172,5 +172,5 @@ export const h = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  square: { height: 78, alignItems: "center", justifyContent: "center", gap: 7 },
+  square: { height: 64, alignItems: "center", justifyContent: "center", gap: 5 },
 });

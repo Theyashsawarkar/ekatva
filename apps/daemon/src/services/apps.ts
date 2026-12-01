@@ -34,8 +34,10 @@ import {
   rename,
   rm,
   stat,
+  statfs,
   writeFile,
 } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import {
   APP_CALL_TIMEOUT_MS,
@@ -65,6 +67,7 @@ import {
   safeName,
 } from "@ekatva/protocol";
 import { TRPCError } from "@trpc/server";
+import { laptopIcon, repoLogo } from "./laptopIcons.js";
 
 /** What the hub needs from the rest of the service. */
 export interface AppsHooks {
@@ -97,6 +100,8 @@ export const ROUTE_WAIT_MS = 60_000;
 /** Files nobody took leave an inbox after this. */
 const INBOX_KEEP_MS = 24 * 60 * 60 * 1000;
 const UPLOAD_STALL_MS = 2 * 60_000;
+/** Uploads from phones to apps on their way at once. */
+const MAX_UPLOADS = 4;
 
 interface Saved {
   version: 2;
@@ -578,7 +583,17 @@ export class AppsService {
 
   // -------------------------------------------------------- calls to here
   list(granted: (id: string) => boolean): AppInfo[] {
-    return this.hub.list(granted).filter((a) => this.links.has(a.id));
+    // With each app's icon, as the desktop knows it (by its id, its .desktop entry, its name).
+    return this.hub
+      .list(granted)
+      .filter((a) => this.links.has(a.id))
+      .map((a) => ({
+        ...a,
+        icon:
+          laptopIcon(a.id, `${a.id}.desktop`, a.name)?.png ??
+          repoLogo(this.links.get(a.id)?.program) ??
+          null,
+      }));
   }
 
   /** Every linked app, for this laptop's window: with the phones granted each. */
@@ -632,10 +647,16 @@ export class AppsService {
   }
 
   // ------------------------------------------------- files from the phone
+  /** Where the apps' inboxes are: on disk (the cache), not /tmp, which is memory on many laptops. */
+  private inboxes(): string {
+    return (
+      this.inboxRoot ??
+      join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "ekatva", "apps")
+    );
+  }
+
   private async inbox(app: string): Promise<string> {
-    const root =
-      this.inboxRoot ?? join(process.env.TMPDIR ?? "/tmp", `ekatva-apps-${process.getuid?.()}`);
-    const dir = join(root, app, "inbox");
+    const dir = join(this.inboxes(), app, "inbox");
     await mkdir(dir, { recursive: true, mode: 0o700 });
     return dir;
   }
@@ -655,7 +676,19 @@ export class AppsService {
       if (size > SHARE_MAX)
         throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "over 4 GB" });
       await this.sweep();
+      // A few at a time, 4 GB in all, and never filling the disk (2026-12-01).
+      const inFlight = [...this.uploads.values()];
+      if (inFlight.length >= MAX_UPLOADS)
+        throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "too many uploads at once" });
+      if (inFlight.reduce((n, u) => n + u.size, size) > SHARE_MAX)
+        throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "over 4 GB on its way at once" });
       const dir = await this.inbox(app);
+      const fs = await statfs(dir).catch(() => null);
+      if (fs && fs.bavail * fs.bsize < size + 1024 ** 3)
+        throw new TRPCError({
+          code: "PAYLOAD_TOO_LARGE",
+          message: "not enough room on the laptop's disk",
+        });
       const safe = safeName(name);
       const path = join(dir, `${token().slice(0, 8)}-${safe}`);
       await writeFile(path, "", { mode: 0o600 });
@@ -708,8 +741,7 @@ export class AppsService {
     for (const [id, u] of this.uploads)
       if (now - u.at > UPLOAD_STALL_MS) await this.upload.cancel(id);
     for (const [ref, r] of this.received) if (now - r.at > INBOX_KEEP_MS) this.received.delete(ref);
-    const root = this.inboxRoot;
-    if (!root) return;
+    const root = this.inboxes();
     for (const app of await readdir(root).catch(() => [] as string[])) {
       const dir = join(root, app, "inbox");
       for (const f of await readdir(dir).catch(() => [] as string[])) {

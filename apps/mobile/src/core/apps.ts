@@ -48,6 +48,8 @@ export interface Approval {
   id: string;
   name: string;
   state: "allowed" | "denied";
+  /** When it was decided (ms); 0 or absent for older ones. */
+  at?: number;
 }
 
 /** A message from a phone app, as the native bridge hands it over. */
@@ -237,6 +239,21 @@ export class PhoneApps {
   async decide(pkg: string, allow: boolean): Promise<void> {
     const r = this.requests.get(pkg);
     if (!r || !this.native) return;
+    // An app already linked under this name (another package, or the same one
+    // signed by someone else): this one can't take its place (2026-12-01, the
+    // pentest: a malicious app saying it's "nada" would take nada's calls).
+    if (allow) {
+      const holder = (await this.approvals()).find(
+        (a) =>
+          a.state === "allowed" &&
+          a.id === r.manifest.id &&
+          (a.package !== pkg || a.cert !== r.cert),
+      );
+      if (holder)
+        throw new Error(
+          `"${r.manifest.id}" is already ${holder.name} (${holder.package}): ${pkg} can't be linked as it. Unlink that one first if this is really its new version.`,
+        );
+    }
     this.requests.delete(pkg);
     this.native.unnotify?.(`${APP_REQUEST}${pkg}`);
     if (allow) await this.o.linked?.();

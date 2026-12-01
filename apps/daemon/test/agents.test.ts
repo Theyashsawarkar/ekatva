@@ -3,7 +3,8 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { AgentsService, tmuxOn } from "../src/services/agents.js";
+import { expand } from "../src/paths.js";
+import { AgentsService, tmuxOn, withAttachments } from "../src/services/agents.js";
 
 // A private tmux server, never the user's sessions.
 const socket = `ekatva-test-${process.pid}`;
@@ -204,5 +205,22 @@ exit 0
     await wait(async () => (await screenOf(s.id)).includes("did not start"));
     await new Promise((r) => setTimeout(r, 400));
     expect(await screenOf(s.id)).not.toContain("hello there");
+  });
+});
+
+describe("files attached on the phone", () => {
+  it("names them in full after your words, and refuses anything not uploaded from the phone", () => {
+    const up = `${expand("~/.cache/ekatva/uploads")}/2026-12-01`;
+    expect(
+      withAttachments("what's wrong here?", ["~/.cache/ekatva/uploads/2026-12-01/shot.png"]),
+    ).toBe(`what's wrong here?\n\n[Attached from the phone: ${up}/shot.png]`);
+    expect(withAttachments("", [`${up}/a.pdf`, `${up}/b.log`])).toBe(
+      `[Attached from the phone: ${up}/a.pdf, ${up}/b.log]`,
+    );
+    expect(() => withAttachments("x", ["~/.ssh/id_ed25519"])).toThrow(/wasn't uploaded/);
+    expect(() => withAttachments("x", ["~/.cache/ekatva/uploads/../../.ssh/id"])).toThrow(
+      /wasn't uploaded/,
+    );
+    expect(() => withAttachments("  ", [])).toThrow(/say something/);
   });
 });

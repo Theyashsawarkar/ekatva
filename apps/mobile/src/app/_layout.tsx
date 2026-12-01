@@ -9,8 +9,11 @@ import { phone } from "../../modules/ekatva-phone";
 import { AppRequests } from "../ui/app-requests";
 import { AskSheets } from "../ui/ask-sheet";
 import { ErrorBoundary } from "../ui/error-boundary";
+import { InstallProgress } from "../ui/install-progress";
 import { Toaster } from "../ui/lac";
+import { MergeSheets } from "../ui/merge-sheet";
 import { RingBanner } from "../ui/ring-banner";
+import { RootOpener } from "../ui/root-opener";
 import { AppProvider, useApp } from "../ui/state";
 import { k, mode } from "../ui/theme";
 import Unlock from "./unlock";
@@ -52,6 +55,8 @@ export default function Root() {
             <Routes />
             <AppRequests />
             <AskSheets />
+            <MergeSheets />
+            <InstallProgress />
             <RingBanner />
             <Toaster />
           </AppProvider>
@@ -100,15 +105,15 @@ function Routes() {
           <Stack.Screen name="laptop-unlock" options={sheet} />
           <Stack.Screen name="accounts" options={sheet} />
           <Stack.Screen name="trackpad" options={{ animation: "slide_from_right" }} />
-          <Stack.Screen name="root-history" options={sheet} />
           <Stack.Screen name="notifications" options={{ animation: "slide_from_right" }} />
           <Stack.Screen name="permissions" options={{ animation: "slide_from_right" }} />
-          <Stack.Screen name="apps" options={{ animation: "slide_from_right" }} />
           <Stack.Screen name="terminal" options={{ animation: "slide_from_right" }} />
           <Stack.Screen name="clipboard" options={sheet} />
           <Stack.Screen name="send" options={sheet} />
         </Stack.Protected>
       </Stack>
+      {/* dvarapala's requests open their sheet by themselves, wherever you are. */}
+      <RootOpener />
       {phase === "locked" ? <LockLayer /> : null}
     </>
   );

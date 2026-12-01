@@ -5,7 +5,7 @@ description: "What could go wrong, and what stops it."
 
 | Someone… | What stops them |
 |---|---|
-| finds the tunnel URL | A Noise handshake only a paired key completes. Failed handshakes are counted per address: 8 in 10 minutes and it's shut out. The URL changes each time. |
+| finds the tunnel URL | A Noise handshake only a paired key completes. Failed handshakes are counted per address: 10 in 10 minutes and it's shut out (as are 60 that give up halfway). At most 64 handshakes are in flight at once, 8 per address, each with 20 seconds to finish. The URL changes each time. |
 | photographs the QR | The token works once, for two minutes; pairing needs matching emoji confirmed on the laptop. |
 | uses the QR before your phone | Your phone's pairing fails (token spent) and you see a request with emoji your phone doesn't show: refuse it. |
 | steals the phone | The app opens only with your fingerprint or the phone's screen lock (its keys are sealed in the Android keystore and never leave its secure hardware); root on the laptop also needs the laptop's password; risky actions ask again; `ekatva unpair` revokes it at once. |

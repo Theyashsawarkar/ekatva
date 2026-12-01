@@ -66,7 +66,7 @@ describe("a menu without numbers (trusting a folder)", () => {
     expect(readyForInput(screen("suggestion"))).toBe(true);
     expect(readScreen(screen("suggestion")).question).toBeNull();
     // A named session: Claude puts its name in the rule above the box.
-    const named = "─".repeat(60) + " my fix ─\n❯ \n" + "─".repeat(70) + "\n";
+    const named = `${"─".repeat(60)} my fix ─\n❯ \n${"─".repeat(70)}\n`;
     expect(readyForInput(named)).toBe(true);
   });
 

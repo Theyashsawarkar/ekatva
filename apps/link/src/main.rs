@@ -8,6 +8,7 @@
 //!                        sockets in $EKATVA_LINK_RUN or /run/ekatva)
 //!   ekatva-link key      print the laptop's public key (base64url)
 
+mod limits;
 mod api;
 mod beacon;
 mod channel;
@@ -95,8 +96,20 @@ fn main() -> ExitCode {
         std::thread::spawn(move || mailbox::run(h, server));
     }
     for stream in tcp.incoming().flatten() {
+        // Past a cap on handshakes in flight, or from a shut-out address,
+        // closed at once: no thread. A network peer is counted by its address
+        // now; one from this laptop (the tunnel) once its headers say whose.
+        let remote = match stream.peer_addr().map(|a| a.ip().to_canonical()) {
+            Ok(ip) if ip.is_loopback() => None,
+            Ok(ip) => Some(ip.to_string()),
+            Err(_) => Some("?".to_string()),
+        };
+        let Some(ticket) = hub.limits.admit(remote.as_deref()) else {
+            drop(stream);
+            continue;
+        };
         let h: Arc<Hub> = hub.clone();
-        std::thread::spawn(move || conn::serve(h, stream));
+        std::thread::spawn(move || conn::serve(h, stream, ticket));
     }
     ExitCode::SUCCESS
 }

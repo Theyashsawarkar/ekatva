@@ -10,6 +10,7 @@ import { createTRPCClient, createWSClient, wsLink } from "@trpc/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { MemoryKV } from "../src/core/kv";
+import { PHONE_ALL } from "../src/core/laptops";
 import { MemoryLines } from "../src/core/logStore";
 import type { DeviceApi } from "../src/core/services";
 import { type Platform, Session } from "../src/core/session";
@@ -173,7 +174,11 @@ describe("finding the laptop from elsewhere", () => {
         }
       },
     });
-    await phone.link.pair(offer.uri, () => undefined);
+    await phone.link.pair(
+      offer.uri,
+      () => undefined,
+      async () => [...PHONE_ALL],
+    );
   });
 
   afterAll(async () => {

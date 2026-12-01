@@ -31,7 +31,9 @@ pub enum Accepted {
 
 /// Reads the request; answers /alive and anything that isn't /link itself.
 pub fn accept(mut stream: TcpStream, alive_body: &str) -> io::Result<(Accepted, Option<TcpStream>)> {
-    stream.set_read_timeout(Some(Duration::from_secs(15)))?;
+    // A request is a few hundred bytes sent at once (the tunnel forwards it
+    // whole): 5 seconds, so a stalled connection gives its place back soon.
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut buf = Vec::with_capacity(1024);
     let end = loop {
         let mut chunk = [0u8; 1024];
@@ -82,6 +84,9 @@ pub fn accept(mut stream: TcpStream, alive_body: &str) -> io::Result<(Accepted, 
         "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: {accept}\r\n\r\n"
     )?;
     let writer = stream.try_clone()?;
+    // The handshake's messages may cross a weak mobile network: 15 s each
+    // (the whole of it has 20, conn.rs).
+    stream.set_read_timeout(Some(Duration::from_secs(15)))?;
     Ok((Accepted::Link { headers, reader: Reader { stream, buf: rest } }, Some(writer)))
 }
 

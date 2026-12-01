@@ -185,6 +185,15 @@ describe("the laptop's API over the encrypted channel", () => {
     });
   });
 
+  it("writes every read of a file, even the same one again", async () => {
+    const { client, journal } = await setup(ALL);
+    await client.files.write.mutate({ path: "/once.md", data: "a", mode: "create" });
+    for (let i = 0; i < 3; i++) await client.files.read.query({ path: "/once.md" });
+    const reads = (await journal.since(0)).filter((e) => e.action === "files.read");
+    // A file can change between reads: each one is written (only auditOnce reads collapse).
+    expect(reads).toHaveLength(3);
+  });
+
   it("records changes and reads, then undoes and redoes a delete", async () => {
     const { client, journal, fs } = await setup(ALL);
     await client.files.write.mutate({ path: "/notes.md", data: "v1", mode: "create" });

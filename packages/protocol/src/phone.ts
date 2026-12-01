@@ -65,6 +65,22 @@ export type LaptopNotification = z.infer<typeof LaptopNotification>;
 /** The largest APK the phone takes from the laptop. */
 export const PACKAGE_MAX = 1024 ** 3;
 
+/** A build on the laptop's app shelf (the agents put them there). */
+export const ShelfItem = z.object({
+  /** "<package>@<versionCode>". */
+  id: z.string(),
+  package: z.string(),
+  label: z.string(),
+  versionName: z.string(),
+  versionCode: z.number(),
+  size: z.number(),
+  sha256: z.string(),
+  /** Who put it there. */
+  from: z.string(),
+  at: z.number(),
+});
+export type ShelfItem = z.infer<typeof ShelfItem>;
+
 /** An APK, as the phone reads it before installing it. */
 export const ApkInfo = z.object({
   package: z.string(),
@@ -188,12 +204,12 @@ export interface PhoneServices {
    */
   packages: {
     list(): Promise<PhonePackage[]>;
-    begin(name: string, size: number, from: string): Promise<{ id: string }>;
-    put(id: string, data: string): Promise<void>;
-    /** All there: what the APK is (nothing installed yet); `ref` names it to install. */
-    finish(id: string): Promise<{ ref: string; apk: ApkInfo }>;
-    /** Waits for your answer on the phone when Android asks (a new app). */
-    install(ref: string, from: string): Promise<Done<InstallOutcome>>;
+    /**
+     * Downloads a build from the laptop's app shelf (its progress shown on the
+     * phone), then installs it: a new app asks you (Android's dialog, the call
+     * waits for your answer), an update of one ekatva installed doesn't.
+     */
+    fetch(item: ShelfItem, from: string): Promise<Done<InstallOutcome>>;
     /** Android asks you on the phone. */
     uninstall(pkg: string, from: string): Promise<Done<InstallOutcome>>;
     open(pkg: string): Promise<Done<null>>;
@@ -343,35 +359,14 @@ export const phoneRouter = api.router({
   journal: journalRouter(api, "phone.journal", (ctx) => ctx.services.undo, capOf),
   packages: api.router({
     list: p.meta({ cap: "phone.install" }).query(({ ctx }) => ctx.services.packages.list()),
-    begin: p
-      .meta({ cap: "phone.install", record: false })
-      .input(
-        z.object({
-          name: z.string().min(1).max(300),
-          size: z.number().int().min(1).max(PACKAGE_MAX),
-        }),
-      )
-      .mutation(({ ctx, input }) =>
-        ctx.services.packages.begin(input.name, input.size, ctx.actor.name),
-      ),
-    put: p
-      .meta({ cap: "phone.install", record: false })
-      .input(z.object({ id: z.string().max(64), data: z.string().max(CHUNK * 2) }))
-      .mutation(({ ctx, input }) => ctx.services.packages.put(input.id, input.data)),
-    finish: p
-      .meta({ cap: "phone.install", record: false })
-      .input(z.object({ id: z.string().max(64) }))
-      .mutation(({ ctx, input }) => ctx.services.packages.finish(input.id)),
-    install: p
+    fetch: p
       .meta({ cap: "phone.install" })
-      .input(
-        z.object({ ref: z.string().max(200), from: z.string().max(120).nullable().default(null) }),
-      )
+      .input(z.object({ item: ShelfItem, from: z.string().max(120).nullable().default(null) }))
       .mutation(async ({ ctx, input }) =>
         done(
           ctx,
-          await ctx.services.packages.install(
-            input.ref,
+          await ctx.services.packages.fetch(
+            input.item,
             input.from ? `${input.from} (via ${ctx.actor.name})` : ctx.actor.name,
           ),
         ),

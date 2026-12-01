@@ -12,34 +12,25 @@ import { router } from "expo-router";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 import { UsageTile } from "../../ui/agents/accounts";
-import { Asks, useNow } from "../../ui/agents/parts";
+import { useNow } from "../../ui/agents/parts";
 import { agentRoute } from "../../ui/agents/route";
 import { NewSessionButton, QuestionTile, SessionTile } from "../../ui/agents/tiles";
 import { errorText } from "../../ui/errors";
 import { Icon } from "../../ui/icon";
 import { H2, Page, Txt, toast } from "../../ui/lac";
-import { rootSub, rootTitle } from "../../ui/root-words";
 import { useUnseen } from "../../ui/seen";
-import { useApp, useLaptop, useLink, usePoll } from "../../ui/state";
+import { useApp, useLink, usePoll } from "../../ui/state";
 import { k } from "../../ui/theme";
 
 const short = (s: string) => (s.length > 18 ? `${s.slice(0, 16)}…` : s);
 
 export default function Agents() {
   const { session } = useApp();
-  const laptop = useLaptop();
   const link = useLink();
   const client = link.status === "online" ? session?.link.client : null;
   const { data, error } = usePoll(() => client?.agents.list.query() ?? null, [client], 2000, {
     key: "agents.list",
   });
-  // Root requests: only when this phone may answer them (else quietly nothing).
-  const roots = usePoll(
-    () => client?.root.pending.query().catch(() => []) ?? null,
-    [client],
-    2000,
-    { key: "root.pending" },
-  );
   const now = useNow();
   // Claude accounts (vesha): quietly nothing when not granted or not installed.
   const accounts = usePoll(
@@ -125,18 +116,6 @@ export default function Agents() {
           {error}
         </Txt>
       ) : null}
-
-      {(roots.data ?? []).map((r) => (
-        <Asks
-          key={r.id}
-          tone="rose"
-          title={rootTitle(r)}
-          sub={rootSub(r, now, laptop?.name ?? "the laptop")}
-          action={r.state === "running" ? "Watch" : "Review"}
-          onPress={() => router.push({ pathname: "/root/[id]", params: { id: r.id } })}
-          style={{ marginBottom: 10 }}
-        />
-      ))}
 
       {asks.map((a) => (
         <QuestionTile

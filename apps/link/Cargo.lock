@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "ekatva-link"
-version = "0.4.0"
+version = "1.0.0-nightly.1"
 dependencies = [
  "base64",
  "blake2",

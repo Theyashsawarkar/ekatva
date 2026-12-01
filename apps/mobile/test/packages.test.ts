@@ -1,5 +1,6 @@
+import type { ShelfItem } from "@ekatva/protocol";
 import { describe, expect, it } from "vitest";
-import { type PackageHost, PhonePackages } from "../src/core/packages";
+import { type InstallJob, type PackageHost, PhonePackages } from "../src/core/packages";
 import { MemFs } from "./memfs";
 
 /** A pretend Android: made-up apps, a dialog you answer with `answer`. */
@@ -45,71 +46,94 @@ function fake(opts: { answer?: "yes" | "no" } = {}) {
       complete: false,
     }),
   };
-  const pk = new PhonePackages(fs, kv, host, () => 1000);
-  const send = async (name = "notes.apk") => {
-    const { id } = await pk.begin(name, 3, "laptop");
-    await pk.put(id, btoa("abc"));
-    return pk.finish(id);
-  };
+  // The laptop's shelf: one build of 7 bytes, read 3 at a time ("abcdefg").
+  const bytes = "abcdefg";
+  let connected = true;
+  const reads: number[] = [];
+  const shelf = () =>
+    connected
+      ? async (_id: string, offset: number, length: number) => {
+          reads.push(offset);
+          const part = bytes.slice(offset, offset + Math.min(length, 3));
+          return { data: btoa(part), eof: offset + part.length >= bytes.length };
+        }
+      : null;
+  const pk = new PhonePackages(fs, kv, host, shelf, () => 1000);
+  const item = (): ShelfItem => ({
+    id: `${apk.package}@${apk.versionCode}`,
+    package: apk.package,
+    label: apk.label,
+    versionName: apk.versionName,
+    versionCode: apk.versionCode,
+    size: bytes.length,
+    sha256: "",
+    from: "Claude Code",
+    at: 1,
+  });
+  const send = (from = "laptop") => pk.fetch(item(), from);
   return {
     pk,
     fs,
     phone,
     told,
     send,
+    reads,
+    offline: () => {
+      connected = false;
+    },
     set: (a: Partial<typeof apk>) => {
       apk = { ...apk, ...a };
     },
   };
 }
 
-describe("apps installed from the laptop", () => {
-  it("reads the APK, installs it, keeps track of it, and deletes the copy", async () => {
+describe("apps from the laptop's shelf", () => {
+  it("downloads the build (its progress shown), installs it, keeps track of it, and deletes the copy", async () => {
     const f = fake();
-    const { ref, apk } = await f.send();
-    expect(apk).toMatchObject({ package: "dev.example.notes", versionName: "1.0", size: 3 });
-    const done = await f.pk.install(ref, "Claude Code (via the laptop)");
+    const seen: InstallJob[][] = [];
+    f.pk.watch((jobs) => seen.push(jobs.map((j) => ({ ...j }))));
+    const done = await f.send("Claude Code (via the laptop)");
     expect(done.value.outcome).toBe("installed");
     expect(done.summary).toBe("Installed Notes 1.0 on the phone");
-    expect(f.told).toEqual(["Installed Notes"]);
+    expect(f.reads).toEqual([0, 3, 6]);
+    const stages = seen.flat().map((j) => `${j.stage}:${j.got}`);
+    expect(stages).toContain("downloading:3");
+    expect(stages).toContain("downloading:7");
+    expect(stages).toContain("installing:7");
+    expect(stages.at(-1)).toBe("done:7");
+    expect(f.told).toEqual(["Downloading Notes 1.0", "Installed Notes"]);
     expect([...f.fs.files.keys()].filter((p) => p.endsWith(".apk"))).toEqual([]);
-    const list = await f.pk.list();
-    expect(list).toHaveLength(1);
-    expect(list[0]).toMatchObject({
-      package: "dev.example.notes",
-      from: "Claude Code (via the laptop)",
-      present: true,
-    });
-    await expect(f.pk.install(ref, "x")).rejects.toThrow(/send it again/);
+    expect(await f.pk.list()).toMatchObject([
+      { package: "dev.example.notes", from: "Claude Code (via the laptop)", present: true },
+    ]);
   });
 
   it("updates, and refuses a downgrade or another signing key", async () => {
     const f = fake();
-    await f.pk.install((await f.send()).ref, "laptop");
+    await f.send();
     f.set({ versionName: "1.1", versionCode: 2 });
-    expect((await f.pk.install((await f.send()).ref, "laptop")).value.outcome).toBe("updated");
+    expect((await f.send()).value.outcome).toBe("updated");
     f.set({ versionName: "0.9", versionCode: 0 });
-    const down = await f.pk.install((await f.send()).ref, "laptop");
+    const down = await f.send();
     expect(down.value).toMatchObject({ outcome: "refused" });
     expect(down.value.message).toMatch(/newer Notes \(1\.1\)/);
     f.set({ versionName: "1.2", versionCode: 3, cert: "bb" });
-    const key = await f.pk.install((await f.send()).ref, "laptop");
+    const key = await f.send();
     expect(key.value.outcome).toBe("refused");
     expect(key.value.message).toMatch(/another key/);
     expect(f.phone.get("dev.example.notes")?.versionName).toBe("1.1");
   });
 
-  it("says when you said no, and only takes .apk files of the size announced", async () => {
+  it("says when you said no, and when the laptop isn't there", async () => {
     const f = fake({ answer: "no" });
-    expect((await f.pk.install((await f.send()).ref, "laptop")).value.outcome).toBe("cancelled");
-    await expect(f.pk.begin("notes.zip", 3, "laptop")).rejects.toThrow(/only an \.apk/);
-    const { id } = await f.pk.begin("big.apk", 2, "laptop");
-    await expect(f.pk.put(id, btoa("abc"))).rejects.toThrow(/more data/);
+    expect((await f.send()).value.outcome).toBe("cancelled");
+    f.offline();
+    await expect(f.send()).rejects.toThrow(/isn't connected/);
   });
 
   it("uninstalls only what it installed, and notices one removed some other way", async () => {
     const f = fake();
-    await f.pk.install((await f.send()).ref, "laptop");
+    await f.send();
     await expect(f.pk.uninstall("com.other.app", "laptop")).rejects.toThrow(
       /wasn't installed through ekatva/,
     );
@@ -125,7 +149,7 @@ describe("apps installed from the laptop", () => {
 describe("an app's logs, for an agent fixing it", () => {
   it("gives the logs of an app it installed, says how to see them whole, and keeps others' private", async () => {
     const f = fake();
-    await f.pk.install((await f.send()).ref, "laptop");
+    await f.send();
     const got = await f.pk.logs("dev.example.notes", 200, false);
     expect(got).toMatchObject({
       package: "dev.example.notes",

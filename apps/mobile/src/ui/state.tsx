@@ -154,7 +154,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPhase("setup");
     },
     // Risky actions: the fingerprint itself, never the screen lock instead; with no
-    // fingerprint enrolled, the screen lock (as unlocking does then), never nothing.
+    // fingerprint enrolled, the screen lock (as unlocking does then). A phone with no
+    // screen lock at all has nothing to ask with: it goes ahead (SECURITY.md says so).
     async confirm(reason) {
       const has = await LocalAuthentication.hasHardwareAsync();
       const enrolled = has && (await LocalAuthentication.isEnrolledAsync());

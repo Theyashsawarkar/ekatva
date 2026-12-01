@@ -1,5 +1,5 @@
 import { Tabs } from "expo-router";
-import type { ComponentProps } from "react";
+import { type ComponentProps, useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon, type IconName } from "../../ui/icon";
@@ -13,10 +13,11 @@ const ICON: Record<string, IconName> = {
   index: "home",
   agents: "agents",
   files: "files",
+  apps: "apps",
   settings: "settings",
 };
 
-/** Four places: Home (the controls), Agents, Files, Settings. The action log lives under Settings. */
+/** Five places: Home (the controls), Agents, Files, Apps, Settings. The action log lives in Settings → History. */
 export default function TabsLayout() {
   const { phase, session } = useApp();
   const link = useLink();
@@ -37,6 +38,14 @@ export default function TabsLayout() {
     [client],
   );
   const needs = (agents.data ?? []).filter((a) => a.question).length + (roots.data?.length ?? 0);
+  // The Apps tab carries one while an app on this phone waits to link.
+  const [appsWait, setAppsWait] = useState(0);
+  useEffect(() => {
+    if (!session) return;
+    const read = () => setAppsWait(session.apps.waiting().length);
+    read();
+    return session.apps.onChange(read);
+  }, [session]);
   return (
     <Tabs
       // Tabs you aren't on stop rendering (their polls stop too: usePoll asks only in focus).
@@ -45,13 +54,13 @@ export default function TabsLayout() {
         sceneStyle: { backgroundColor: k.ink },
         freezeOnBlur: true,
       }}
-      tabBar={(props) => <TabBar {...props} badge={needs > 0} />}
+      tabBar={(props) => <TabBar {...props} badge={needs > 0} appsBadge={appsWait > 0} />}
     >
       <Tabs.Screen name="index" options={{ title: "Home" }} />
       <Tabs.Screen name="agents" options={{ title: "Agents" }} />
       <Tabs.Screen name="files" options={{ title: "Files" }} />
+      <Tabs.Screen name="apps" options={{ title: "Apps" }} />
       <Tabs.Screen name="settings" options={{ title: "Settings" }} />
-      <Tabs.Screen name="log" options={{ href: null, title: "Action log" }} />
     </Tabs>
   );
 }
@@ -62,7 +71,8 @@ function TabBar({
   navigateToTab,
   descriptors,
   badge,
-}: BottomTabBarProps & { badge: boolean }) {
+  appsBadge,
+}: BottomTabBarProps & { badge: boolean; appsBadge: boolean }) {
   const insets = useSafeAreaInsets();
   return (
     <View
@@ -96,14 +106,13 @@ function TabBar({
           if (!name) return null;
           const on = state.index === i;
           const title = descriptors[route.key]?.options.title ?? route.name;
+          const dot = (route.name === "agents" && badge) || (route.name === "apps" && appsBadge);
           return (
             <Pressable
               key={route.key}
               accessibilityRole="tab"
               accessibilityState={{ selected: on }}
-              accessibilityLabel={
-                route.name === "agents" && badge ? `${title}, something asks you` : title
-              }
+              accessibilityLabel={dot ? `${title}, something asks you` : title}
               onPress={() => {
                 if (!on) navigateToTab(route.key);
               }}
@@ -117,7 +126,7 @@ function TabBar({
               }}
             >
               <Icon name={name} size={23} color={on ? k.brass2 : k.mute} />
-              {route.name === "agents" && badge ? (
+              {dot ? (
                 <View
                   style={{
                     position: "absolute",
@@ -128,7 +137,8 @@ function TabBar({
                     borderRadius: 99,
                     backgroundColor: k.amber,
                     borderWidth: 2,
-                    borderColor: "#201a26",
+                    // The bar behind it (its chosen pill when on), so the dot reads as cut out.
+                    borderColor: on ? k.plum2 : k.tile,
                   }}
                 />
               ) : null}

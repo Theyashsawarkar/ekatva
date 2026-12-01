@@ -1,8 +1,8 @@
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
-import { errorText } from "./errors";
-import { Btn, Glyph, Page, Panel, Txt, toast } from "./lac";
+import { Btn, Glyph, Page, Panel, Txt } from "./lac";
+import { askPower, type PowerAction } from "./power";
 import { useApp, useLaptop, useLink } from "./state";
 import { k } from "./theme";
 
@@ -43,16 +43,7 @@ export function AtLoginScreen() {
     };
   }, [session, link.status]);
 
-  const power = (what: "reboot" | "poweroff") =>
-    void confirm(what === "reboot" ? `Restart ${name}?` : `Power off ${name}?`).then(async (ok) => {
-      if (!ok || !session) return;
-      try {
-        await session.link.askLink(what);
-        toast(what === "reboot" ? `${name} is restarting` : `${name} is powering off`);
-      } catch (e) {
-        toast(errorText(e));
-      }
-    });
+  const power = (what: PowerAction) => askPower(session, confirm, name, what);
 
   const battery = status?.battery
     ? `${status.battery.percent}%${status.battery.charging ? ", charging" : ""}`

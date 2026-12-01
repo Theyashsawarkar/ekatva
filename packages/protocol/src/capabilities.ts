@@ -13,17 +13,21 @@ export const CAPABILITIES = {
     title: "See the laptop's state",
     detail: "battery, CPU, what's playing, what's waiting",
   },
+  // Critical (2026-12-01, the pentest): a reply is a prompt to an agent that
+  // can run anything you can, and approving its questions and merges acts as
+  // you. Whoever holds it can do as much as with a terminal.
   agents: {
     side: "laptop",
-    risk: "high",
+    risk: "critical",
     title: "Use your AI agents",
-    detail: "see sessions, answer their questions, reply, interrupt",
+    detail:
+      "see sessions, answer their questions, reply, interrupt, approve their merges: as much as a terminal, since they run as you",
   },
   "agents.start": {
     side: "laptop",
-    risk: "high",
+    risk: "critical",
     title: "Start agent sessions",
-    detail: "a new Claude session in one of your projects",
+    detail: "a new Claude session in one of your projects, which does what its prompt says",
   },
   accounts: {
     side: "laptop",
@@ -172,6 +176,12 @@ export const CAPABILITIES = {
     risk: "medium",
     title: "Send files and links to the phone",
     detail: "files land in Download/ekatva, links open, text on the clipboard",
+  },
+  shelf: {
+    side: "laptop",
+    risk: "low",
+    title: "See and download the apps your agents built",
+    detail: "the app shelf: builds agents put there, for the phone to install",
   },
   "phone.install": {
     side: "phone",

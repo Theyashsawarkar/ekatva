@@ -35,7 +35,15 @@ const until = async (f: () => boolean) => {
 
 beforeEach(async () => {
   dir = await fs.mkdtemp(join(tmpdir(), "ekatva-root-"));
-  bridge = new RootBridge(join(dir, "root.sock"));
+  // The test's socket plays dvarapala's window: trusted (windowPeer has its own tests).
+  bridge = new RootBridge(
+    join(dir, "root.sock"),
+    () => undefined,
+    () => undefined,
+    null,
+    join(dir, "log"),
+    () => null,
+  );
   await bridge.listen();
 });
 afterEach(async () => {
@@ -109,6 +117,42 @@ describe("root approvals from the phone", () => {
     w.send({ t: "done", status: "completed" });
     await until(() => bridge.list().length === 0);
     expect(bridge.list()).toHaveLength(0);
+  });
+
+  it("never sends the password to a program that isn't the approval window", async () => {
+    // A bridge whose check says the asker isn't dvarapala's window (an agent posing as one).
+    const sock = join(dir, "untrusted.sock");
+    const strict = new RootBridge(
+      sock,
+      () => undefined,
+      () => undefined,
+      null,
+      join(dir, "log2"),
+      () => "it isn't dvarapala's or pramana's window",
+    );
+    await strict.listen();
+    const s = netConnect(sock);
+    opened.push(s);
+    await new Promise((r) => s.once("connect", r));
+    let got = "";
+    s.setEncoding("utf8");
+    s.on("data", (d: string) => {
+      got += d;
+    });
+    s.write(
+      `${JSON.stringify({ t: "request", v: 1, via: "anumati", requester: "System update", commands: [{ cmd: "id", why: "check" }] })}\n`,
+    );
+    await until(() => strict.list().length === 1);
+    const id = strict.list()[0]?.id ?? "";
+    await expect(strict.respond(id, true, "hunter2!", [0])).rejects.toThrow(/isn't sent/);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(got).not.toContain("hunter2");
+    // Still waiting: it can be answered on the laptop.
+    expect(strict.list()[0]?.state).toBe("waiting");
+    // Denying is fine (nothing secret goes).
+    await strict.respond(id, false, null, null);
+    s.destroy();
+    await strict.close();
   });
 
   it("drops the request when the window goes away, and refuses stale answers", async () => {

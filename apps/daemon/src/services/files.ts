@@ -16,12 +16,14 @@ import type {
   Done,
   FileAccess,
   FileEntry,
+  FileKind,
   FileService,
   FilesOverview,
   Undo,
 } from "@ekatva/protocol";
 import { TRPCError } from "@trpc/server";
 import { dirs, expand, tilde } from "../paths.js";
+import { KINDS, KindScan } from "./storageKinds.js";
 
 export interface FilesOptions {
   roots: string[];
@@ -335,7 +337,58 @@ export class LaptopFiles implements FileService {
         // gone since
       }
     }
-    return { disk, recent };
+    const scanned = this.kinds?.get();
+    return {
+      disk,
+      recent,
+      kinds: scanned
+        ? {
+            at: scanned.at,
+            items: KINDS.map((kind) => ({
+              kind,
+              bytes: scanned.kinds[kind].bytes,
+              count: scanned.kinds[kind].count,
+            })),
+          }
+        : null,
+    };
+  }
+
+  /** What fills the disk by kind: the quiet daily scan (storageKinds.ts). */
+  private kinds: KindScan | null = null;
+
+  /** Starts the daily scan of what fills the disk, kept in `cacheFile`. */
+  scanKinds(cacheFile: string, log?: (m: string) => void): KindScan {
+    this.kinds = new KindScan(this.roots, this.forbidden, cacheFile, undefined, log);
+    void this.kinds.start();
+    return this.kinds;
+  }
+
+  /** A kind's biggest files from the last scan: still there, and ones this phone may see. */
+  async biggest(kind: FileKind, limit: number, a: FileAccess): Promise<FileEntry[]> {
+    const top = this.kinds?.get()?.kinds[kind]?.top ?? [];
+    const out: FileEntry[] = [];
+    for (const f of top) {
+      if (out.length >= limit) break;
+      try {
+        // The same check as any other file call: inside the shared folders
+        // (as given and through links), not ekatva's own, private only when allowed.
+        out.push(await this.entry(await this.resolvePath(f.path, a)));
+      } catch {
+        // gone since the scan, or not this phone's to see
+      }
+    }
+    return out;
+  }
+
+  isPrivate(path: string): boolean {
+    if (path.includes("\0")) return false;
+    const p = expand(path);
+    return this.privates.some((f) => inside(p, f));
+  }
+
+  async check(path: string, a: FileAccess, subtree = false): Promise<void> {
+    await this.resolvePath(path, a, subtree);
   }
 
   async stat(path: string, a: FileAccess): Promise<FileEntry> {

@@ -6,12 +6,20 @@
 
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, renameSync, rmSync } from "node:fs";
-import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
 import { networkInterfaces, userInfo } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   accept,
   type Candidate,
@@ -38,6 +46,7 @@ import {
   type Done,
   type Entry,
   grantable,
+  heldText,
   Journal,
   type LaptopApp,
   type LaptopContext,
@@ -50,8 +59,8 @@ import {
   type Offer,
   type PendingPair,
   type PhoneRouter,
-  PIECE,
   PRESETS,
+  type RootRequest,
   type Route,
   serveRouter,
   type TunnelInfo,
@@ -103,11 +112,13 @@ import { programOf } from "./services/peer.js";
 import { Rendezvous } from "./services/rendezvous.js";
 import { RootBridge } from "./services/root.js";
 import { type ShareHost, ShareInbox } from "./services/share.js";
+import { Shelf } from "./services/shelf.js";
+import type { KindScan } from "./services/storageKinds.js";
 import { SystemService } from "./services/system.js";
 import { TerminalService } from "./services/terminal.js";
 import { ALIVE_BODY, ALIVE_PATH, Tunnel } from "./services/tunnel.js";
 
-const VERSION = "0.4.0";
+const VERSION = "1.0.0-nightly.1";
 /** A peer that fails this many handshakes in the window is shut out for it. */
 const MAX_FAILURES = 8;
 const FAILURE_WINDOW_MS = 10 * 60_000;
@@ -149,8 +160,15 @@ export interface DaemonOptions {
   approve?: Approve;
   /** dvarapala's log of finished requests (tests: a file of their own). */
   dvarapalaLog?: string;
+  /**
+   * Whether a root-socket peer may be given the laptop's password (null:
+   * yes). Default: the real check (windowPeer.ts). Tests: their stand-in window.
+   */
+  trustWindow?: (socket: import("node:net").Socket) => string | null;
   /** Where dvarapala and pramana hand over root requests; default beside socketPath. */
   rootSocketPath?: string;
+  /** Scan what fills the disk by kind, daily (default on; tests turn it off). */
+  scanKinds?: boolean;
   undoDir: string;
   configDir: string;
   /** 0 picks a free port (tests). */
@@ -295,6 +313,10 @@ export class Daemon {
   private bridge: NotificationBridge | null = null;
   private stopRootWatch: (() => void) | null = null;
   private stopAskWatch: (() => void) | null = null;
+  private stopMergeWatch: (() => void) | null = null;
+  private kindScan: KindScan | null = null;
+  /** The app shelf: builds the agents put there, for the phone. */
+  readonly shelf = new Shelf();
   readonly clipSync: ClipboardSync;
   readonly terminal: TerminalService;
 
@@ -384,7 +406,8 @@ export class Daemon {
       (m) => this.log(m),
       () => undefined,
       join(o.stateDir, "root-answers.json"),
-      ...(o.dvarapalaLog ? [o.dvarapalaLog] : []),
+      o.dvarapalaLog,
+      o.trustWindow,
     );
     this.system = new SystemService(o.config.name, async () => ({
       jyoti: (await this.jyoti.get()).level,
@@ -405,6 +428,11 @@ export class Daemon {
 
   async start(): Promise<void> {
     await this.devices.load();
+    // What fills the disk by kind, for the phone's Files: a quiet scan, about once a day.
+    if (this.o.scanKinds !== false)
+      this.kindScan = this.files.scanKinds(join(this.o.stateDir, "storage-kinds.json"), (m) =>
+        this.log(m),
+      );
     await this.apps.load();
     await this.savedTunnel();
     const self = await FileStore.open(join(this.o.stateDir, "journal", "self.jsonl"));
@@ -483,10 +511,24 @@ export class Daemon {
     // A root request (dvarapala, pramana): a notification on every phone that may answer it,
     // gone once it's answered (here or there) or expired. The phone answers with the laptop's
     // password; whichever side answers first wins.
-    // Once answered (it runs), the notification goes: the phone follows the run in the app.
+    // Once answered (it runs), the notification goes, and so does the sheet on the phone
+    // (2026-12-01): the run goes on in the background and its end is a notification of
+    // its own, saying how it went.
     const told = new Set<string>();
+    const runs = new Map<string, RootRequest>();
     this.stopRootWatch = this.root.watch((list) => {
       const now = new Set(list.filter((r) => r.state !== "running").map((r) => r.id));
+      const live = new Set(list.map((r) => r.id));
+      for (const r of list) if (r.state === "running") runs.set(r.id, r);
+      for (const [id, r] of [...runs])
+        if (!live.has(id)) {
+          runs.delete(id);
+          const end = runEnded(r, this.root.takeEnd(id));
+          for (const p of this.rootPhones())
+            void p.phone.notifications.show
+              .mutate({ id: `root-done-${id}`, app: "ekatva", title: end.title, text: end.text })
+              .catch(() => undefined);
+        }
       for (const r of list) {
         if (told.has(r.id) || r.state === "running") continue;
         told.add(r.id);
@@ -545,6 +587,44 @@ export class Daemon {
           asked.delete(id);
           for (const p of askPhones())
             void p.phone.notifications.close.mutate({ id: `ask-${id}` }).catch(() => undefined);
+        }
+    });
+    // An agent's merge (sangam's pr_merge): a notification on every phone that may
+    // answer agents, gone once it's answered here or there.
+    const merging = new Set<string>();
+    this.stopMergeWatch = this.root.watchMerges((list) => {
+      const now = new Set(list.map((m) => m.id));
+      for (const m of list) {
+        if (merging.has(m.id)) continue;
+        merging.add(m.id);
+        for (const p of askPhones())
+          void p.phone.notifications.show
+            .mutate({
+              id: `merge-${m.id}`,
+              app: "ekatva",
+              title: `${m.requester} wants to ${
+                m.kind === "merge"
+                  ? "merge"
+                  : m.kind === "comment"
+                    ? "comment on"
+                    : m.event === "approve"
+                      ? "approve"
+                      : m.event === "request_changes"
+                        ? "request changes on"
+                        : "review"
+              } ${m.repo.split("/")[1]}#${m.number}`,
+              text:
+                m.kind === "merge"
+                  ? `${m.head} → ${m.base}${m.ready ? "" : ` · not ready: ${m.whyNot ?? ""}`}`
+                  : (m.text ?? "").slice(0, 160) || m.title,
+            })
+            .catch(() => undefined);
+      }
+      for (const id of [...merging])
+        if (!now.has(id)) {
+          merging.delete(id);
+          for (const p of askPhones())
+            void p.phone.notifications.close.mutate({ id: `merge-${id}` }).catch(() => undefined);
         }
     });
     this.clipSync.start();
@@ -620,7 +700,35 @@ export class Daemon {
     this.link = link;
     this.devices.attach(link);
     this.port = link.hello?.port ?? this.port;
+    void this.grantOnce().catch((e) => this.log(`grants: ${(e as Error).message}`));
     return true;
+  }
+
+  /**
+   * Grants that came after a phone was paired, given once to the phones
+   * paired before them (then yours to take back: a marker in the state
+   * folder says it was done). 1.0: "shelf", which installs from agents need
+   * (they used to be pushed; the phone now fetches them from the shelf).
+   */
+  private async grantOnce(): Promise<void> {
+    const marker = join(this.o.stateDir, "granted-once.json");
+    let done: string[] = [];
+    try {
+      done = JSON.parse(readFileSync(marker, "utf8")) as string[];
+    } catch {
+      // none yet
+    }
+    if (done.includes("shelf")) return;
+    // The link sends its device list once attached: wait for it (a few seconds at most).
+    for (let i = 0; i < 50 && !this.devices.all().length; i++)
+      await new Promise((r) => setTimeout(r, 100));
+    for (const d of this.devices.all())
+      if (!d.grants.includes("shelf")) {
+        await this.devices.put({ ...d, grants: [...d.grants, "shelf"] });
+        this.log(`${d.name} may use the app shelf now (installs from agents)`);
+      }
+    mkdirSync(dirname(marker), { recursive: true, mode: 0o700 });
+    writeFileSync(marker, JSON.stringify([...done, "shelf"]), { mode: 0o600 });
   }
 
   /** The link restarted or stopped: phones come back through it once it's there. */
@@ -696,6 +804,8 @@ export class Daemon {
     this.clipSync.stop();
     this.stopRootWatch?.();
     this.stopAskWatch?.();
+    this.stopMergeWatch?.();
+    this.kindScan?.stop();
     this.bridge?.stop();
     this.rendezvous?.stop();
     this.tunnel.stop();
@@ -1014,7 +1124,7 @@ export class Daemon {
         output: (id, n, epoch) => this.agents.output(id, n, epoch),
         rename: (id, name) => this.agents.rename(id, name),
         sendNow: (id) => this.agents.sendNow(id),
-        reply: (id, text, now) => this.agents.reply(id, text, now),
+        reply: (id, text, now, files) => this.agents.reply(id, text, now, files),
         interrupt: (id) => this.agents.interrupt(id),
         start: (project, prompt, agent, opts) => this.agents.start(project, prompt, agent, opts),
       },
@@ -1054,10 +1164,19 @@ export class Daemon {
             auto: (on) => (this.accounts as AccountsService).auto(on),
           }
         : null,
+      shelf: {
+        list: () => this.shelf.list(),
+        read: (id, offset, length) => this.shelf.read(id, offset, length),
+      },
       asks: {
         pending: async () => this.root.listAsks(),
         changes: (signal) => this.root.askChanges(signal),
         answer: (id, answers) => this.root.answerAsk(id, answers),
+      },
+      merges: {
+        pending: async () => this.root.listMerges(),
+        changes: (signal) => this.root.mergeChanges(signal),
+        answer: (id, approve, method, text) => this.root.answerMerge(id, approve, method, text),
       },
       root: {
         pending: async () => this.root.list(),
@@ -1114,7 +1233,7 @@ export class Daemon {
       return this.jyoti.undo(d as never);
     if (u.kind === "appearance.set")
       return this.appearance.set(d.mode === "light" ? "light" : "dark");
-    if (u.kind === "clipboard.set") return this.system.clipboardSet(String(d.text ?? ""));
+    if (u.kind === "clipboard.set") return this.system.clipboardSet(heldText(d));
     if (u.kind === "clipboard.sync") return this.services.clipboard.sync.set(Boolean(d.on));
     if (u.kind === "devices.restore") {
       const rec = d.record as DeviceRecord;
@@ -1477,51 +1596,43 @@ export class Daemon {
       const peer = keyOrName
         ? this.peers.get(this.findDevice(keyOrName).key)
         : [...this.peers.values()].at(-1);
-      if (!peer) throw new TRPCError({ code: "NOT_FOUND", message: "no phone is connected" });
-      if (!/\.apk$/i.test(path))
-        throw new TRPCError({ code: "BAD_REQUEST", message: `${path} isn't an .apk` });
-      let size: number;
-      try {
-        const st = await stat(path);
-        if (!st.isFile()) throw new Error("not a file");
-        size = st.size;
-      } catch {
-        throw new TRPCError({ code: "NOT_FOUND", message: `there's no file at ${path}` });
-      }
-      // Sent in pieces like a shared file, into the phone's own cache; read there first.
-      const name = basename(path);
-      const { id } = await peer.phone.packages.begin.mutate({ name, size });
-      const fh = await open(path, "r");
-      try {
-        const buf = Buffer.alloc(PIECE);
-        for (let at = 0; at < size; ) {
-          const { bytesRead } = await fh.read(buf, 0, Math.min(PIECE, size - at), at);
-          if (!bytesRead) break;
-          await peer.phone.packages.put.mutate({
-            id,
-            data: buf.subarray(0, bytesRead).toString("base64"),
+      // On the shelf first: it stays there even if no phone is here now.
+      const { value: item } = await this.shelf.add(path, from ?? "you");
+      if (!peer)
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `${item.label} ${item.versionName} is on the app shelf; no phone is connected to install it now (its Apps page has it)`,
+        });
+      // The phone downloads it (its progress shown there), then installs; waits for your answer.
+      const outcome = await peer.phone.packages.fetch.mutate({ item, from }).catch((e: unknown) => {
+        // An older phone app (before 1.0) has no packages.fetch: it can't take
+        // an install this way, not even its own update.
+        const code = (e as { data?: { code?: string } } | null)?.data?.code;
+        if (code === "NOT_FOUND")
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: `${item.label} is on the app shelf, but the phone's ekatva is too old to fetch it: update ekatva on the phone first (with the phone on USB: adb install -r ekatva.apk)`,
           });
-          at += bytesRead;
-        }
-      } finally {
-        await fh.close();
-      }
-      const { ref, apk } = await peer.phone.packages.finish.mutate({ id });
-      // Waits while the phone asks you (a new app).
-      const outcome = await peer.phone.packages.install.mutate({ ref, from });
+        throw e;
+      });
       const who = from ? ` for ${from}` : "";
       const said: Record<string, string> = {
-        installed: `Installed ${apk.label} ${apk.versionName} on the phone${who}`,
-        updated: `Updated ${apk.label} to ${apk.versionName} on the phone${who}`,
-        reinstalled: `Reinstalled ${apk.label} ${apk.versionName} on the phone${who}`,
-        cancelled: `${apk.label}: not installed, you said no on the phone`,
-        refused: `Didn't install ${apk.label}: ${outcome.message ?? "refused"}`,
-        failed: `Couldn't install ${apk.label}: ${outcome.message ?? "it failed"}`,
+        installed: `Installed ${item.label} ${item.versionName} on the phone${who}`,
+        updated: `Updated ${item.label} to ${item.versionName} on the phone${who}`,
+        reinstalled: `Reinstalled ${item.label} ${item.versionName} on the phone${who}`,
+        cancelled: `${item.label}: not installed, you said no on the phone`,
+        refused: `Didn't install ${item.label}: ${outcome.message ?? "refused"}`,
+        failed: `Couldn't install ${item.label}: ${outcome.message ?? "it failed"}`,
       };
       return {
-        value: { ...outcome, apk },
-        summary: said[outcome.outcome] ?? `${apk.label}: ${outcome.outcome}`,
+        value: { ...outcome, item },
+        summary: said[outcome.outcome] ?? `${item.label}: ${outcome.outcome}`,
       };
+    },
+    shelfAdmin: {
+      add: (path, from) => this.shelf.add(path, from ?? "you"),
+      list: () => this.shelf.list(),
+      remove: (id) => this.shelf.remove(id),
     },
   };
 
@@ -1810,3 +1921,42 @@ const zenityPrompt: Prompt = (title, text) =>
       (err, out) => resolve(err ? null : String(out).replace(/\n$/, "") || null),
     );
   });
+
+/**
+ * A finished run, as the phone's notification says it: every command fine, or
+ * the first that failed (its exit code and the command). From the last
+ * results ekatva saw.
+ */
+export function runEnded(
+  r: RootRequest,
+  status: string | null = "completed",
+): { title: string; text: string } {
+  const failed = r.results.findIndex((x) => x.state === "failed");
+  if (failed >= 0) {
+    const res = r.results[failed];
+    const cmd = r.commands[failed];
+    return {
+      title: `A command for ${r.requester} failed`,
+      text: `Exit ${res?.exit ?? "?"}: ${(cmd?.why || cmd?.cmd || "").slice(0, 160)}`,
+    };
+  }
+  const ran = r.results.filter((x) => x.state === "ok").length;
+  const meant = r.results.filter((x) => x.state !== "skipped").length;
+  // It ended before every command it was allowed had run (the window closed,
+  // a runner error): not "Done".
+  const unfinished = r.results.some((x) => x.state === "waiting" || x.state === "running");
+  if (unfinished || (status !== null && status !== "completed")) {
+    return {
+      title: `Stopped for ${r.requester}`,
+      text: `Ran ${ran} of ${meant} command${meant === 1 ? "" : "s"}${
+        status && status !== "completed"
+          ? ` (${status === "closed" ? "the window closed" : status})`
+          : ""
+      }`,
+    };
+  }
+  return {
+    title: `Done for ${r.requester}`,
+    text: `Ran ${ran} command${ran === 1 ? "" : "s"}${r.reason ? ` · ${r.reason.slice(0, 120)}` : ""}`,
+  };
+}

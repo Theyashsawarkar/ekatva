@@ -8,9 +8,11 @@
  * waits, its notification stays, and the sheet is back the next time you
  * come to ekatva. Only "Don't allow" refuses.
  */
+
 import { useEffect, useState } from "react";
 import { AppState, StyleSheet, View } from "react-native";
 import type { AppRequest, RouteAnswer, RouteRequest } from "../core/apps";
+import { errorText } from "./errors";
 import { Btn, Item, List, Sheet, Txt, toast } from "./lac";
 import { useApp } from "./state";
 import { k } from "./theme";
@@ -49,21 +51,33 @@ export function AppRequests() {
   const answer = async (allow: boolean) => {
     if (busy) return;
     setBusy(true);
-    try {
-      if (allow && !(await confirm(`Let ${r.manifest.name} use ekatva`))) return;
-      await session.apps.decide(r.package, allow);
-      toast(allow ? `${r.manifest.name} can use ekatva` : `${r.manifest.name} wasn't allowed`);
-    } finally {
-      setBusy(false);
+    const go = !allow || (await confirm(`Let ${r.package} use ekatva`));
+    const said = allow ? `${r.manifest.name} can use ekatva` : `${r.manifest.name} wasn't allowed`;
+    if (go) {
+      try {
+        await session.apps.decide(r.package, allow);
+        toast(said);
+      } catch (e) {
+        toast(errorText(e));
+      }
     }
+    setBusy(false);
   };
   const asks = [...r.manifest.methods, ...r.manifest.events];
   return (
     <View style={[StyleSheet.absoluteFill, { zIndex: 40 }]}>
       <Sheet
-        title={`${r.manifest.name} wants to use ekatva`}
+        title={`${r.package} wants to use ekatva`}
         onClose={() => setLater(new Set([...later, r.package]))}
       >
+        {/* The package is what Android vouches for; the name is the app's own say. */}
+        <Txt size={13} color={k.sub} style={{ marginBottom: 8 }}>
+          It calls itself{" "}
+          <Txt size={13} w="600">
+            {r.manifest.name}
+          </Txt>{" "}
+          ({r.manifest.id})
+        </Txt>
         <Txt size={14.5} color={k.sub} style={{ marginBottom: 14 }}>
           To talk to {r.manifest.name} on your laptop, through ekatva's encrypted link. It gets no
           keys and nothing else of ekatva's; the laptop still decides which phones may reach it.

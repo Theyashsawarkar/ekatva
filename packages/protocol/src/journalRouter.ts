@@ -7,7 +7,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import type { Capability } from "./capabilities.js";
 import type { Done } from "./files.js";
-import type { Entry, Undo } from "./journal.js";
+import { type Entry, searchLog, type Undo } from "./journal.js";
 import type { Act, BaseContext, createApi } from "./trpc.js";
 
 /** Puts things back: one function per undo `kind`. */
@@ -21,8 +21,21 @@ export function journalRouter<C extends BaseContext>(
   undoer: (ctx: C) => Undoer,
   /** The capability an action needed: undoing it needs that one too. */
   capOf: (action: string) => Capability | undefined,
+  /**
+   * The laptop's: what a reader sees of an entry (private file names hidden
+   * from a device not allowed them), and whether this caller may undo it
+   * (the same checks as doing it now: its files, its app). Throws when not.
+   * The phone's log is mirrored and hash-checked by the laptop: shown whole.
+   */
+  guard?: {
+    show(e: Entry, ctx: C): Promise<Entry>;
+    mayUndo(e: Entry, ctx: C): Promise<void>;
+  },
 ) {
   const p = api.procedure;
+  // (tRPC's ctx here is C plus what the middleware adds: as C.)
+  const shown = async (list: Entry[], ctx: unknown) =>
+    guard ? Promise.all(list.map((e) => guard.show(e, ctx as C))) : list;
   return api.router({
     head: p.meta({ cap }).query(async ({ ctx }) => {
       const last = await ctx.journal.store.last();
@@ -36,7 +49,24 @@ export function journalRouter<C extends BaseContext>(
           limit: z.number().int().min(1).max(1000).default(500),
         }),
       )
-      .query(({ ctx, input }) => ctx.journal.since(input.after, input.limit)),
+      .query(async ({ ctx, input }) =>
+        shown(await ctx.journal.since(input.after, input.limit), ctx),
+      ),
+    /** The whole log searched (the phone shows only a page of it). */
+    search: p
+      .meta({ cap })
+      .input(
+        z.object({
+          query: z.string().max(200),
+          status: z.enum(["all", "undoable", "failed", "undone"]).default("all"),
+          order: z.enum(["newest", "oldest"]).default("newest"),
+          limit: z.number().int().min(1).max(500).default(300),
+        }),
+      )
+      // Searched as the reader sees it: a hidden private name isn't found by its name.
+      .query(async ({ ctx, input }) =>
+        searchLog(async (a, l) => shown(await ctx.journal.since(a, l), ctx), input),
+      ),
     /** New entries as they happen, after `after`. */
     follow: p
       .meta({ cap })
@@ -50,7 +80,7 @@ export function journalRouter<C extends BaseContext>(
         });
         try {
           let after = input.after;
-          for (const e of await ctx.journal.since(after, 1000)) {
+          for (const e of await shown(await ctx.journal.since(after, 1000), ctx)) {
             yield e;
             after = e.seq;
           }
@@ -59,7 +89,7 @@ export function journalRouter<C extends BaseContext>(
             if (e) {
               if (e.seq > after) {
                 after = e.seq;
-                yield e;
+                yield guard ? await guard.show(e, ctx as unknown as C) : e;
               }
               continue;
             }
@@ -98,6 +128,7 @@ export function journalRouter<C extends BaseContext>(
             });
           }
         }
+        await guard?.mayUndo(entry, ctx as unknown as C);
         act.undoes = input.seq;
         const d = await undoer(ctx as unknown as C)(entry.undo);
         act.summary = `Undid #${input.seq}: ${d.summary}`;

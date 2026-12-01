@@ -32,6 +32,11 @@ object Shared {
   }
 
   private fun copy(context: Context, uri: Uri, dir: File): Map<String, Any>? = runCatching {
+    // Only what the sending app hands over through a content provider: never a
+    // file:// path (it would be read with ekatva's own access: its private
+    // files, all storage), and never ekatva's own provider.
+    if (uri.scheme != "content") return@runCatching null
+    if (uri.authority?.startsWith(context.packageName) == true) return@runCatching null
     var name = "shared"
     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
       if (it.moveToFirst()) it.getString(0)?.let { n -> name = n }

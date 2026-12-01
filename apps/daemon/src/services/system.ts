@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { cpus, homedir, loadavg, uptime } from "node:os";
 import { join } from "node:path";
-import type { Done, PhoneEvent, Status } from "@ekatva/protocol";
+import { type Done, type PhoneEvent, type Status, undoHeld } from "@ekatva/protocol";
 import { TRPCError } from "@trpc/server";
 import { saveImage } from "./phoneImages.js";
 
@@ -202,9 +202,22 @@ export class SystemService {
    * as it would for a keypress. One try per call: the phone never retries a
    * wrong one (faillock locks the account after 3).
    */
+  /** Wrong passwords from the phone in a row, and when the next try may come. */
+  private wrongUnlocks = 0;
+  private unlockAfter = 0;
+
   async unlock(password: string): Promise<Done<{ was: "locked" | "unlocked" }>> {
     if ((await locked()) !== true)
       return { value: { was: "unlocked" }, summary: "The laptop was already unlocked" };
+    // After 3 wrong ones in a row, a pause that doubles (30 s, 1 min, 2…, up to
+    // 15 min): a stolen phone can't guess on until the laptop's own lock-out
+    // (faillock) shuts you out too (2026-12-01).
+    const wait = this.unlockAfter - Date.now();
+    if (wait > 0)
+      throw new TRPCError({
+        code: "TOO_MANY_REQUESTS",
+        message: `Too many wrong passwords: try again in ${Math.ceil(wait / 1000)} s`,
+      });
     try {
       await typeKeys(["key", "1:1", "1:0"]); // Escape: clear anything typed on the laptop
       await typeKeys(["type", "--key-delay=8", "--key-hold=8", "-f", "-"], password);
@@ -218,9 +231,15 @@ export class SystemService {
     // PAM answers in a moment, or ~2 s later when the password was wrong.
     for (let i = 0; i < 40; i++) {
       await pause(150);
-      if ((await locked()) === false)
+      if ((await locked()) === false) {
+        this.wrongUnlocks = 0;
+        this.unlockAfter = 0;
         return { value: { was: "locked" }, summary: "Unlocked the laptop" };
+      }
     }
+    this.wrongUnlocks += 1;
+    if (this.wrongUnlocks >= 3)
+      this.unlockAfter = Date.now() + Math.min(15 * 60_000, 30_000 * 2 ** (this.wrongUnlocks - 3));
     throw new TRPCError({
       code: "UNAUTHORIZED",
       message: "Still locked: the password was wrong",
@@ -269,7 +288,8 @@ export class SystemService {
     return {
       value: null,
       summary: `Set the clipboard (${text.length} characters)`,
-      undo: { kind: "clipboard.set", data: { text: before } },
+      // The text before isn't put in the log (anyone allowed the log reads it): kept apart.
+      undo: { kind: "clipboard.set", data: { ref: undoHeld.put(before) } },
     };
   }
 

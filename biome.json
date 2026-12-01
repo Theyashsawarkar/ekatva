@@ -11,6 +11,8 @@
       "!apps/daemon-rs/target",
       "!apps/link/target",
       "!apps/mobile/android",
+      "!apps/mobile/.expo",
+      "!apps/mobile/expo-env.d.ts",
       "!examples/*/android",
       "!**/android/build",
       "!**/*.html",

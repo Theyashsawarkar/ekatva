@@ -21,7 +21,10 @@ in (after a restart), the link answers a few things itself:
   ekatva-greeter, wrapped around the login screen, passes it to greetd: your
   password check (PAM), faillock and the keyring work exactly as for a typed
   login, and the screen says "Logging in from your phone…".
-- **Restart** and **Power off** (the `power` permission).
+- **Restart** and **Power off** (the `power` permission). These two are on the
+  phone's Home while you're logged in too (under Lock and Sleep: Restart as a
+  pill, Power off as a knob you slide to the end), and go through the link the
+  same way; each asks for your fingerprint first.
 
 Logging in needs the `unlock` permission, as Unlock does.
 

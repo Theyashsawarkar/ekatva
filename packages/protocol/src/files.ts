@@ -23,11 +23,26 @@ export const FileEntry = z.object({
 });
 export type FileEntry = z.infer<typeof FileEntry>;
 
+/** What fills a disk, by kind (a file's kind is its extension). */
+export const FileKind = z.enum(["pictures", "videos", "music", "apks", "archives", "docs"]);
+export type FileKind = z.infer<typeof FileKind>;
+
 export const FilesOverview = z.object({
   /** Bytes, of the file system holding the first shared folder. */
   disk: z.object({ total: z.number(), free: z.number() }).nullable(),
   /** The most recently changed files in the shared folders, newest first. */
   recent: z.array(FileEntry),
+  /**
+   * Each kind's size and count (from a quiet daily scan), and when it was
+   * scanned; null before the first scan. What's left of the used space is "other".
+   */
+  kinds: z
+    .object({
+      at: z.number(),
+      items: z.array(z.object({ kind: FileKind, bytes: z.number(), count: z.number() })),
+    })
+    .nullable()
+    .optional(),
 });
 export type FilesOverview = z.infer<typeof FilesOverview>;
 
@@ -55,6 +70,10 @@ export interface FileAccess {
 }
 
 export interface FileService {
+  /** Whether a path is in a private place (~/.ssh, keyrings…): names hidden without the grant. */
+  isPrivate?(path: string): boolean;
+  /** Throws unless this device may reach the path now (the check every call makes). */
+  check?(path: string, a: FileAccess, subtree?: boolean): Promise<void>;
   list(path: string, a: FileAccess): Promise<FileEntry[]>;
   stat(path: string, a: FileAccess): Promise<FileEntry>;
   /** Base64 data. */
@@ -78,6 +97,8 @@ export interface FileService {
   remove(path: string, a: FileAccess): Promise<Done<null>>;
   /** Space and recently changed files, for the Files landing view (optional). */
   overview?(a: FileAccess): Promise<FilesOverview>;
+  /** A kind's biggest files, biggest first (optional: from the last scan). */
+  biggest?(kind: FileKind, limit: number, a: FileAccess): Promise<FileEntry[]>;
 }
 
 type Api<C extends BaseContext> = ReturnType<typeof createApi<C>>;
@@ -203,5 +224,16 @@ export function filesRouter<C extends BaseContext>(
           : { disk: null, recent: [] };
       }),
     ),
+    biggest: p
+      .meta({ cap })
+      .input(z.object({ kind: FileKind, limit: z.number().int().min(1).max(30).default(30) }))
+      .query(({ ctx, input }) =>
+        wrap(async () => {
+          const svc = service(ctx as unknown as C);
+          return svc.biggest
+            ? svc.biggest(input.kind, input.limit, access(ctx as unknown as C))
+            : [];
+        }),
+      ),
   });
 }

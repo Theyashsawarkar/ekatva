@@ -391,6 +391,13 @@ export class NotificationBridge {
       icon,
       [n.icon, n.desktopEntry, n.app],
     );
+    // dvarapala's own (a request came, a command failed) stay in the history only:
+    // the phone has ekatva's for the same request, gone once it's answered, and the
+    // run's end. A copy would stay there for good: akashvani expires the laptop's
+    // in seconds, and an expired one isn't closed on the phone (2026-12-01).
+    if (n.app === "dvarapala") return;
+    // sangam's "… wants to merge/comment" prompts too: ekatva shows the merge itself.
+    if (n.app === "sangam" && / wants to /.test(n.title)) return;
     const to = this.peers().filter((p) => p.seesLaptop);
     if (!to.length) return;
     const picture = n.image ? laptopPicture(n.image) : undefined;

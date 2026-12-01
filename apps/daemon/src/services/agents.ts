@@ -9,14 +9,15 @@
 import { execFile } from "node:child_process";
 import { type FSWatcher, readFileSync, statSync, watch } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { basename, join } from "node:path";
-import type {
-  AgentPage,
-  AgentSession,
-  AgentTranscript,
-  AgentUpdate,
-  Done,
-  Project,
+import { basename, join, resolve } from "node:path";
+import {
+  type AgentPage,
+  type AgentSession,
+  type AgentTranscript,
+  type AgentUpdate,
+  type Done,
+  type Project,
+  UPLOADS,
 } from "@ekatva/protocol";
 import { TRPCError } from "@trpc/server";
 import { expand, home, tilde } from "../paths.js";
@@ -533,10 +534,11 @@ export class AgentsService {
     };
   }
 
-  async reply(id: string, text: string, now = false): Promise<Done<null>> {
+  async reply(id: string, text: string, now = false, files: string[] = []): Promise<Done<null>> {
+    const body = withAttachments(text, files);
     const s = await this.find(id);
     if (s.rich) await this.free(id);
-    await this.paste(id, text);
+    await this.paste(id, body);
     await this.run(["send-keys", "-t", id, "Enter"]);
     if (now && s.rich && s.state === "working") {
       const { claude, history } = await this.richOf(id);
@@ -801,4 +803,28 @@ export function draftOf(capture: string): string {
       .trim();
   }
   return "";
+}
+
+/**
+ * Your message with the files you attached named in full, so the agent reads
+ * them (a picture, a PDF, a log). Only files uploaded from the phone
+ * (~/.cache/ekatva/uploads): anything else is refused.
+ */
+export function withAttachments(text: string, files: string[]): string {
+  const root = expand(UPLOADS);
+  const attached = files.map((f) => {
+    const p = resolve(expand(f));
+    if (!p.startsWith(`${root}/`))
+      throw new TRPCError({ code: "BAD_REQUEST", message: `${f} wasn't uploaded from the phone` });
+    return p;
+  });
+  const body = [
+    text.trim(),
+    attached.length ? `[Attached from the phone: ${attached.join(", ")}]` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  if (!body)
+    throw new TRPCError({ code: "BAD_REQUEST", message: "say something, or attach a file" });
+  return body;
 }

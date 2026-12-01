@@ -36,8 +36,16 @@ import { open as openFile } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AgentAsk, AskAnswer, Done, RootRequest } from "@ekatva/protocol";
+import type {
+  AgentAsk,
+  AskAnswer,
+  Done,
+  MergeAsk,
+  MergeMethod,
+  RootRequest,
+} from "@ekatva/protocol";
 import { TRPCError } from "@trpc/server";
+import { untrustedWindow } from "./windowPeer.js";
 
 interface Pending extends RootRequest {
   socket: Socket;
@@ -69,6 +77,95 @@ interface AskPending extends AgentAsk {
   socket: Socket;
 }
 
+interface MergePending extends MergeAsk {
+  socket: Socket;
+}
+
+const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const stateOf = (v: unknown): MergeAsk["review"]["state"] =>
+  v === "ok" || v === "no" || v === "wait" ? v : "none";
+const METHODS: readonly MergeMethod[] = ["squash", "merge", "rebase"];
+/** What sangam-ask says of a phone's answer (or "unknown": it said nothing). */
+type Reply = "took" | "late" | "failed" | "unknown";
+/** How long a phone's merge answer waits to hear whether sangam took it. */
+const REPLY_MS = 3_000;
+
+/**
+ * A merge request (sangam's, through `ekatva sangam-ask`), checked and
+ * trimmed: what the phone shows. Null when it isn't one.
+ */
+export function mergeOf(raw: unknown): Omit<MergeAsk, "id" | "at"> | null {
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as Record<string, unknown>;
+  const pr = (m.pr ?? {}) as Record<string, unknown>;
+  const repo = str(pr.repo, 200);
+  const number = num(pr.number);
+  const kind = pr.kind === "comment" || pr.kind === "review" ? pr.kind : "merge";
+  // A comment or a review has no method of its own; a merge must say how.
+  const method = METHODS.find((x) => x === pr.method) ?? (kind === "merge" ? undefined : "merge");
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || number === null || !method) return null;
+  const event =
+    pr.event === "approve" || pr.event === "request_changes" || pr.event === "comment"
+      ? pr.event
+      : null;
+  if (kind === "review" && !event) return null;
+  const latest = (pr.latest ?? null) as Record<string, unknown> | null;
+  const pair = (v: unknown) => {
+    const o = (v ?? {}) as Record<string, unknown>;
+    return { state: stateOf(o.state), text: str(o.text, 200) };
+  };
+  const url = str(pr.url, 500);
+  return {
+    kind,
+    event: kind === "review" ? event : null,
+    text: kind === "merge" ? null : typeof pr.text === "string" ? pr.text.slice(0, 65_000) : "",
+    notify: (Array.isArray(pr.notify) ? pr.notify : [])
+      .slice(0, 30)
+      .map((x) => str(x, 100))
+      .filter(Boolean),
+    requester: str(m.requester, 200) || "An agent",
+    reason: str(m.reason, 2000),
+    repo,
+    number,
+    title: str(pr.title, 300),
+    url: /^https:\/\//.test(url) ? url : "",
+    head: str(pr.head, 200),
+    base: str(pr.base, 200),
+    method,
+    auto: pr.auto === true,
+    deleteBranch: pr.deleteBranch === true,
+    commits: num(pr.commits) ?? 0,
+    latest:
+      latest && typeof latest === "object" && str(latest.sha, 40)
+        ? {
+            sha: str(latest.sha, 40),
+            headline: str(latest.headline, 300),
+            author: str(latest.author, 100),
+            at: num(latest.at),
+          }
+        : null,
+    checks: (Array.isArray(pr.checks) ? pr.checks : []).slice(0, 40).flatMap((c) => {
+      if (!c || typeof c !== "object") return [];
+      const o = c as Record<string, unknown>;
+      const u = str(o.url, 500);
+      return [
+        {
+          name: str(o.name, 120) || "check",
+          state: stateOf(o.state),
+          seconds: num(o.seconds),
+          url: /^https:\/\//.test(u) ? u : null,
+        },
+      ];
+    }),
+    review: pair(pr.review),
+    conflicts: pair(pr.conflicts),
+    ready: pr.ready === true,
+    whyNot: str(pr.whyNot, 200) || null,
+    expiresAt: num(m.expiresAt) ?? Date.now() + 10 * 60_000,
+  };
+}
+
 /** An ask_user request's questions, checked and trimmed (dvarapala checks them too). */
 export function questionsOf(raw: unknown): AgentAsk["questions"] {
   if (!Array.isArray(raw)) return [];
@@ -98,6 +195,15 @@ export class RootBridge {
   private pending = new Map<string, Pending>();
   private listeners = new Set<(r: RootRequest[]) => void>();
   private asks = new Map<string, AskPending>();
+  private merges = new Map<string, MergePending>();
+  /** How each run ended (the window's "done" status, or "closed"), until it's asked for. */
+  private ends = new Map<string, string>();
+  /** The phone's answer to a merge, waiting for sangam-ask to say it was taken. */
+  private replies = new Map<string, (r: Reply) => void>();
+  /** How each merge answered from the phone ended, for 10 minutes: a retry is told. */
+  private mergeOutcomes = new Map<string, { said: string; at: number }>();
+  private expiries = new Map<string, NodeJS.Timeout>();
+  private mergeListeners = new Set<(a: MergeAsk[]) => void>();
   private askListeners = new Set<(a: AgentAsk[]) => void>();
   private server: Server | null = null;
 
@@ -109,6 +215,8 @@ export class RootBridge {
     /** Where ekatva remembers which requests a phone answered (null: in memory only). */
     private readonly answersPath: string | null = null,
     private readonly logPath: string = DVARAPALA_LOG,
+    /** Who may be given the laptop's password (windowPeer.ts); null when trusted. */
+    private readonly untrusted: (socket: Socket) => string | null = untrustedWindow,
   ) {
     try {
       if (answersPath)
@@ -202,6 +310,8 @@ export class RootBridge {
     this.pending.clear();
     for (const a of this.asks.values()) a.socket.destroy();
     this.asks.clear();
+    for (const m of this.merges.values()) m.socket.destroy();
+    this.merges.clear();
     await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r()));
     rmSync(this.path, { force: true });
   }
@@ -225,9 +335,28 @@ export class RootBridge {
         } catch {
           continue;
         }
-        if (msg.t === "request" && id === null)
-          id = msg.kind === "ask" ? this.addAsk(msg, socket) : this.add(msg, socket);
-        else if (id && this.asks.has(id)) {
+        if (msg.t === "request" && id === null) {
+          id =
+            msg.kind === "ask"
+              ? this.addAsk(msg, socket)
+              : msg.kind === "merge"
+                ? this.addMerge(msg, socket)
+                : this.add(msg, socket);
+          // A bad request ends the socket: nothing after it in the chunk counts.
+          if (id === null) return;
+        } else if (
+          id &&
+          (msg.t === "took" || msg.t === "late" || msg.t === "failed") &&
+          this.replies.has(id)
+        ) {
+          this.replies.get(id)?.(msg.t);
+        } else if (id && this.merges.has(id)) {
+          // Answered on the laptop (or it ended there): the phone's sheet goes.
+          if (msg.t === "done") {
+            this.removeMerge(id);
+            socket.end();
+          }
+        } else if (id && this.asks.has(id)) {
           if (msg.t === "done") {
             this.removeAsk(id);
             socket.end();
@@ -237,8 +366,13 @@ export class RootBridge {
     });
     const gone = () => {
       if (id) {
+        if (this.pending.get(id)?.state === "running" && !this.ends.has(id))
+          this.ends.set(id, "closed");
+        // Gone before saying whether it took the answer: not known.
+        this.replies.get(id)?.("unknown");
         this.remove(id);
         this.removeAsk(id);
+        this.removeMerge(id);
       }
     };
     socket.on("close", gone);
@@ -276,6 +410,7 @@ export class RootBridge {
     } else if (msg.t === "done") {
       const who = by ?? (r?.phoneTried ? "phone" : "laptop");
       if (r?.ext && who === "phone") this.remember(r.ext, String(msg.status ?? "done"));
+      if (r?.state === "running") this.ends.set(id, String(msg.status ?? "completed"));
       this.remove(id);
       socket.end();
     }
@@ -341,6 +476,155 @@ export class RootBridge {
     this.log(`a question from ${a.requester}: waiting on the laptop and the phone`);
     this.emitAsks();
     return id;
+  }
+
+  private addMerge(msg: Record<string, unknown>, socket: Socket): string | null {
+    const m = mergeOf(msg);
+    if (!m) {
+      socket.destroy();
+      return null;
+    }
+    const id = randomBytes(8).toString("hex");
+    this.merges.set(id, { ...m, id, at: Date.now(), socket });
+    // Past its expiry (sangam's popup counts it a no), the phone's sheet goes,
+    // even if the asker died without saying so.
+    const t = setTimeout(
+      () => {
+        if (!this.merges.has(id)) return;
+        this.log(`merge request ${id} expired`);
+        this.removeMerge(id);
+        socket.end();
+      },
+      Math.max(0, m.expiresAt - Date.now()) + 5_000,
+    );
+    t.unref?.();
+    this.expiries.set(id, t);
+    this.log(
+      `a ${m.kind} of ${m.repo}#${m.number} for ${m.requester}: waiting on the laptop and the phone`,
+    );
+    this.emitMerges();
+    return id;
+  }
+
+  private removeMerge(id: string): void {
+    clearTimeout(this.expiries.get(id));
+    this.expiries.delete(id);
+    if (this.merges.delete(id)) this.emitMerges();
+  }
+
+  listMerges(): MergeAsk[] {
+    return [...this.merges.values()].map(({ socket: _s, ...m }) => ({
+      ...m,
+      latest: m.latest ? { ...m.latest } : null,
+      checks: m.checks.map((c) => ({ ...c })),
+      review: { ...m.review },
+      conflicts: { ...m.conflicts },
+    }));
+  }
+
+  /** Called with the open merge requests whenever they change; returns a function that stops it. */
+  watchMerges(cb: (m: MergeAsk[]) => void): () => void {
+    this.mergeListeners.add(cb);
+    return () => this.mergeListeners.delete(cb);
+  }
+
+  private emitMerges(): void {
+    const l = this.listMerges();
+    for (const cb of this.mergeListeners) cb(l);
+  }
+
+  mergeChanges(signal: AbortSignal | undefined): AsyncGenerator<MergeAsk[]> {
+    return follow(this.mergeListeners, () => this.listMerges(), signal);
+  }
+
+  /**
+   * Yes (with the method: as the agent asked, or another, e.g. squash) or no.
+   * The popup on the laptop takes the first answer; sangam merges.
+   */
+  async answerMerge(
+    id: string,
+    approve: boolean,
+    method: MergeMethod | null,
+    text: string | null = null,
+  ): Promise<Done<null>> {
+    const m = this.merges.get(id);
+    if (!m) {
+      // Answered already: a retry (the link dropped while it went) is told how.
+      const was = this.mergeOutcomes.get(id);
+      throw new TRPCError({
+        code: was ? "CONFLICT" : "NOT_FOUND",
+        message: was ? `Already answered: ${was.said}` : "that request was already answered",
+      });
+    }
+    const how = method ?? m.method;
+    const edited = m.kind !== "merge" && approve && text !== null ? text.slice(0, 65_000) : null;
+    if (approve && m.kind !== "merge" && m.event !== "approve" && !(edited ?? m.text ?? "").trim())
+      throw new TRPCError({ code: "BAD_REQUEST", message: "the text is empty" });
+    this.removeMerge(id);
+    // sangam-ask says whether the answer was taken (written for sangam), came
+    // after the laptop's (or the request expired), or couldn't be written.
+    // No word in time, or the helper gone: not known.
+    const took = await new Promise<Reply>((resolve) => {
+      const t = setTimeout(() => done("unknown"), REPLY_MS);
+      const done = (r: Reply) => {
+        clearTimeout(t);
+        this.replies.delete(id);
+        resolve(r);
+      };
+      this.replies.set(id, done);
+      m.socket.write(
+        `${JSON.stringify({
+          t: "answer",
+          approve,
+          ...(approve && m.kind === "merge" ? { method: how } : {}),
+          ...(edited !== null ? { text: edited } : {}),
+        })}\n`,
+      );
+    });
+    const remember = (said: string) => {
+      const now = Date.now();
+      for (const [k, v] of this.mergeOutcomes)
+        if (now - v.at > 10 * 60_000) this.mergeOutcomes.delete(k);
+      this.mergeOutcomes.set(id, { said, at: now });
+    };
+    if (took === "late") {
+      remember("on the laptop first (or it expired)");
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "it was already answered on the laptop, or it expired",
+      });
+    }
+    if (took === "failed" || took === "unknown") {
+      const said =
+        took === "failed"
+          ? "sangam couldn't be given the answer: nothing was done"
+          : "it isn't known whether sangam got the answer: look at the laptop";
+      remember(said);
+      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: said });
+    }
+    const pr = `${m.repo}#${m.number}`;
+    const what =
+      m.kind === "comment"
+        ? "comment on"
+        : m.kind === "review"
+          ? m.event === "approve"
+            ? "approval of"
+            : m.event === "request_changes"
+              ? "request for changes on"
+              : "review of"
+          : `${how === "squash" ? "squash merge" : how === "rebase" ? "rebase merge" : "merge"} of`;
+    const summary = approve
+      ? `Approved ${m.requester}'s ${what} ${pr}`
+      : `Denied ${m.requester}'s ${what} ${pr}`;
+    remember(`${approve ? "approved" : "denied"} on the phone`);
+    return { value: null, summary };
+  }
+
+  /** How a run ended ("completed", "error", "closed"…), once; null when unknown. */
+  takeEnd(id: string): string | null {
+    const e = this.ends.get(id) ?? null;
+    this.ends.delete(id);
+    return e;
   }
 
   private removeAsk(id: string): void {
@@ -469,6 +753,18 @@ export class RootBridge {
       throw new TRPCError({ code: "BAD_REQUEST", message: "approving needs your password" });
     if (approve && r.via === "anumati" && !chosen.length)
       throw new TRPCError({ code: "BAD_REQUEST", message: "choose at least one command" });
+    // The password goes only to a real approval window (dvarapala's, pramana's),
+    // never to whatever program sent the request (an agent could, to harvest it).
+    if (approve && needsPassword) {
+      const why = this.untrusted(r.socket);
+      if (why) {
+        this.log(`refused to send the password for ${r.requester}'s request: ${why}`);
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: `This request didn't come from dvarapala's window (${why}), so your password isn't sent. Answer it on the laptop.`,
+        });
+      }
+    }
     const line = JSON.stringify({
       t: "answer",
       approve,

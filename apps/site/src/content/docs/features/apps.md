@@ -145,8 +145,11 @@ and how risky), and you allow it or not.
   a switch per app takes that back.
 - Files are handed over as Android file descriptors: an app gets the files
   of its own calls and can open nothing else of ekatva's.
-- Settings → **Apps through ekatva** lists the linked and refused apps, the
-  laptop's, and the routes you allowed; Unlink takes effect at once.
+- The phone's **Apps** tab shows it all, under one search and sort: an app
+  waiting to link (Allow or Refuse right there), the linked apps as tiles (tap
+  one to unlink it, or to choose whether the laptop may reach it), new builds
+  from your agents, the apps installed from the laptop, the refused ones, the
+  laptop's own apps, and the routes you allowed. Unlink takes effect at once.
 
 ## Building a phone app
 

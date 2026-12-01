@@ -63,7 +63,22 @@ object Installer {
       "versionName" to (info.versionName ?: ""),
       "versionCode" to info.longVersionCode.toDouble(),
       "cert" to certOf(info),
+      // The file's own hash, so the phone can check it's the build the laptop offered.
+      "sha256" to fileSha256(path),
     )
+  }
+
+  private fun fileSha256(path: String): String {
+    val md = MessageDigest.getInstance("SHA-256")
+    java.io.File(path).inputStream().use { input ->
+      val buf = ByteArray(1 shl 16)
+      while (true) {
+        val n = input.read(buf)
+        if (n < 0) break
+        md.update(buf, 0, n)
+      }
+    }
+    return md.digest().joinToString("") { "%02x".format(it) }
   }
 
   /** The installed app, if it's there (and visible to ekatva: one it installed). */

@@ -23,8 +23,9 @@ import {
 } from "./apps.js";
 import { CAPABILITIES, type Capability, PRESETS } from "./capabilities.js";
 import { CHUNK, type Done, type FileService, filesRouter } from "./files.js";
+import type { Entry } from "./journal.js";
 import { journalRouter, type Undoer } from "./journalRouter.js";
-import type { ApkInfo, InstallOutcome } from "./phone.js";
+import type { InstallOutcome, ShelfItem } from "./phone.js";
 import { SHARE_MAX, type ShareService, shareRouter } from "./share.js";
 import { type Act, type BaseContext, createApi } from "./trpc.js";
 
@@ -84,6 +85,9 @@ export type AskAnswer = z.infer<typeof AskAnswer>;
  * An agent's questions for you (dvarapala's ask_user, any agent): open on the
  * laptop's window and the phone at once; the first answer wins.
  */
+/** Where files you attach in an agent's chat are uploaded (outside any project). */
+export const UPLOADS = "~/.cache/ekatva/uploads";
+
 export const AgentAsk = z.object({
   /** ekatva's own id for it. */
   id: z.string(),
@@ -93,6 +97,77 @@ export const AgentAsk = z.object({
   at: z.number(),
 });
 export type AgentAsk = z.infer<typeof AgentAsk>;
+
+/** How a PR is merged: GitHub's three ways. */
+export const MergeMethod = z.enum(["squash", "merge", "rebase"]);
+export type MergeMethod = z.infer<typeof MergeMethod>;
+
+/** ok · no (blocks it) · wait (running, pending) · none (nothing there). */
+export const MergeState = z.enum(["ok", "no", "wait", "none"]);
+
+/**
+ * An agent wants to merge a pull request (sangam's pr_merge, 2026-12-01): open
+ * on the laptop's popup and the phone at once; the first answer wins. What the
+ * phone shows: which branch goes into which, the latest commit, every check.
+ */
+export const MergeAsk = z.object({
+  /** ekatva's own id for it. */
+  id: z.string(),
+  /**
+   * What the agent wants to do to the PR: merge it, comment on it, or review
+   * it (approve, request changes, or a comment as a review). Comments and
+   * reviews carry their text, which you may edit before it goes.
+   */
+  kind: z.enum(["merge", "comment", "review"]).default("merge"),
+  /** A review's verdict. */
+  event: z.enum(["approve", "request_changes", "comment"]).nullable().default(null),
+  /** A comment's or a review's text, as the agent wrote it. */
+  text: z.string().nullable().default(null),
+  /** Who GitHub notifies (a comment or a review). */
+  notify: z.array(z.string()).default([]),
+  requester: z.string(),
+  /** What you asked the agent, in your words. */
+  reason: z.string(),
+  repo: z.string(),
+  number: z.number(),
+  title: z.string(),
+  url: z.string(),
+  head: z.string(),
+  base: z.string(),
+  /** How the agent asked to merge it. */
+  method: MergeMethod,
+  /** Auto-merge: GitHub merges it later, once it's ready. */
+  auto: z.boolean(),
+  deleteBranch: z.boolean(),
+  commits: z.number(),
+  latest: z
+    .object({
+      sha: z.string(),
+      headline: z.string(),
+      author: z.string(),
+      at: z.number().nullable(),
+    })
+    .nullable(),
+  checks: z.array(
+    z.object({
+      name: z.string(),
+      state: MergeState,
+      /** How long it ran, in seconds (null: still running, or unknown). */
+      seconds: z.number().nullable(),
+      url: z.string().nullable(),
+    }),
+  ),
+  review: z.object({ state: MergeState, text: z.string() }),
+  conflicts: z.object({ state: MergeState, text: z.string() }),
+  /** Everything GitHub needs is there (checks, review, no conflicts, not a draft). */
+  ready: z.boolean(),
+  /** Why not, in a few words ("1 check failed"). */
+  whyNot: z.string().nullable(),
+  at: z.number(),
+  /** When no answer counts as a no (the laptop's popup expires then too). */
+  expiresAt: z.number(),
+});
+export type MergeAsk = z.infer<typeof MergeAsk>;
 
 export const AgentSession = z.object({
   /** The tmux pane: "%12". */
@@ -541,7 +616,8 @@ export interface LaptopServices {
     rename(id: string, name: string): Promise<Done<null>>;
     /** What's queued goes to it at once, without waiting for it to finish. */
     sendNow(id: string): Promise<Done<null>>;
-    reply(id: string, text: string, now: boolean): Promise<Done<null>>;
+    /** `files`: attachments already uploaded to ~/.cache/ekatva/uploads, named in the message. */
+    reply(id: string, text: string, now: boolean, files?: string[]): Promise<Done<null>>;
     interrupt(id: string): Promise<Done<null>>;
     start(
       project: string,
@@ -581,12 +657,32 @@ export interface LaptopServices {
     pause(name: string, paused: boolean): Promise<Done<Accounts>>;
     auto(on: boolean): Promise<Done<Accounts>>;
   } | null;
+  /** The app shelf: builds the agents put there, for the phone to download. */
+  shelf: {
+    list(): Promise<ShelfItem[]>;
+    read(id: string, offset: number, length: number): Promise<{ data: string; eof: boolean }>;
+  };
   /** Agents' questions (dvarapala's ask_user); null when the socket isn't up. */
   asks: {
     pending(): Promise<AgentAsk[]>;
     changes(signal: AbortSignal | undefined): AsyncIterable<AgentAsk[]>;
     /** One answer per question, or null to dismiss it. */
     answer(id: string, answers: AskAnswer[] | null): Promise<Done<null>>;
+  } | null;
+  /** Agents' merge requests (sangam's pr_merge); null when the socket isn't up. */
+  merges: {
+    pending(): Promise<MergeAsk[]>;
+    changes(signal: AbortSignal | undefined): AsyncIterable<MergeAsk[]>;
+    /**
+     * Yes (a merge: with the method, as asked or squash instead; a comment or
+     * review: with its text, as written or edited) or no.
+     */
+    answer(
+      id: string,
+      approve: boolean,
+      method: MergeMethod | null,
+      text: string | null,
+    ): Promise<Done<null>>;
   } | null;
   root: {
     pending(): Promise<RootRequest[]>;
@@ -819,15 +915,21 @@ export interface LocalServices {
     input: unknown,
   ): Promise<unknown>;
   /**
-   * Sends an APK from this laptop to a phone and installs it there (one step,
-   * one entry in the log): a new app asks you on the phone, an update of one
-   * ekatva installed doesn't. `from`: who asked (an agent's name).
+   * Puts an APK on the app shelf and has a phone download and install it
+   * (its progress shown there): a new app asks you on the phone, an update of
+   * one ekatva installed doesn't. `from`: who asked (an agent's name).
    */
   installApk(
     key: string | null,
     path: string,
     from: string | null,
-  ): Promise<Done<InstallOutcome & { apk: ApkInfo }>>;
+  ): Promise<Done<InstallOutcome & { item: ShelfItem }>>;
+  /** The app shelf, from this laptop (the CLI, agents). */
+  shelfAdmin: {
+    add(path: string, from: string | null): Promise<Done<ShelfItem>>;
+    list(): Promise<ShelfItem[]>;
+    remove(id: string): Promise<Done<null>>;
+  };
 }
 
 export interface LaptopContext extends BaseContext {
@@ -895,6 +997,7 @@ const agents = api.router({
     .meta({
       cap: "agents",
       audit: true,
+      auditOnce: true,
       summary: (i) => `Read the output of ${(i as { id: string }).id}`,
     })
     .input(z.object({ id: z.string(), lines: z.number().int().min(1).max(2000).default(200) }))
@@ -903,11 +1006,12 @@ const agents = api.router({
     .meta({
       cap: "agents",
       audit: true,
+      auditOnce: true,
       summary: (i) => `Read the conversation in ${(i as { id: string }).id}`,
     })
     .input(
       z.object({
-        id: z.string(),
+        id: z.string().max(256),
         lines: z.number().int().min(20).max(3000).default(500),
         /** The hash of the answer the phone has: if it's still the same, only that is said. */
         unless: z.string().max(64).optional(),
@@ -926,24 +1030,27 @@ const agents = api.router({
     .meta({ cap: "agents" })
     .input(
       z.object({
-        id: z.string(),
-        text: z.string().min(1).max(20_000),
+        id: z.string().max(256),
+        text: z.string().max(20_000),
         /** Working: don't wait in its queue, take it now. */
         now: z.boolean().default(false),
+        /** Files you attached, uploaded first to ~/.cache/ekatva/uploads (their paths there). */
+        files: z.array(z.string().max(1024)).max(10).default([]),
       }),
     )
     .mutation(async ({ ctx, input }) =>
-      done(ctx, await ctx.services.agents.reply(input.id, input.text, input.now)),
+      done(ctx, await ctx.services.agents.reply(input.id, input.text, input.now, input.files)),
     ),
   history: p
     .meta({
       cap: "agents",
       audit: true,
+      auditOnce: true,
       summary: (i) => `Read the history of ${(i as { id: string }).id}`,
     })
     .input(
       z.object({
-        id: z.string(),
+        id: z.string().max(256),
         before: z.number().int().min(0).nullable().default(null),
         limit: z.number().int().min(1).max(200).default(60),
       }),
@@ -953,14 +1060,16 @@ const agents = api.router({
     .meta({
       cap: "agents",
       audit: true,
+      auditOnce: true,
       summary: (i) => `Read the conversation in ${(i as { id: string }).id}`,
     })
-    .input(z.object({ id: z.string() }))
+    .input(z.object({ id: z.string().max(256) }))
     .subscription(({ ctx, input, signal }) => stream(ctx.services.agents.follow(input.id, signal))),
   output: p
     .meta({
       cap: "agents",
       audit: true,
+      auditOnce: true,
       summary: (i) => `Read the output of a tool in ${(i as { id: string }).id}`,
     })
     .input(z.object({ id: z.string(), n: z.number().int().min(0), epoch: z.string().max(100) }))
@@ -969,7 +1078,7 @@ const agents = api.router({
     .meta({ cap: "agents" })
     .input(
       z.object({
-        id: z.string(),
+        id: z.string().max(256),
         name: z
           .string()
           .trim()
@@ -983,17 +1092,17 @@ const agents = api.router({
     ),
   sendNow: p
     .meta({ cap: "agents" })
-    .input(z.object({ id: z.string() }))
+    .input(z.object({ id: z.string().max(256) }))
     .mutation(async ({ ctx, input }) => done(ctx, await ctx.services.agents.sendNow(input.id))),
   interrupt: p
     .meta({ cap: "agents" })
-    .input(z.object({ id: z.string() }))
+    .input(z.object({ id: z.string().max(256) }))
     .mutation(async ({ ctx, input }) => done(ctx, await ctx.services.agents.interrupt(input.id))),
   start: p
     .meta({ cap: "agents.start" })
     .input(
       z.object({
-        project: z.string(),
+        project: z.string().max(4096),
         prompt: z.string().max(20_000).nullable().default(null),
         agent: z.enum(["claude", "codex"]).default("claude"),
         /** What to call the session (tmux's name for it); null: the folder's name. */
@@ -1118,6 +1227,20 @@ const clipboard = api.router({
   }),
 });
 
+const shelf = api.router({
+  list: p.meta({ cap: "shelf" }).query(({ ctx }) => ctx.services.shelf.list()),
+  read: p
+    .meta({ cap: "shelf", record: false })
+    .input(
+      z.object({
+        id: z.string().max(300),
+        offset: z.number().int().min(0),
+        length: z.number().int().min(1).max(CHUNK),
+      }),
+    )
+    .query(({ ctx, input }) => ctx.services.shelf.read(input.id, input.offset, input.length)),
+});
+
 const asksService = (ctx: LaptopContext) => {
   if (!ctx.services.asks)
     throw new TRPCError({ code: "NOT_IMPLEMENTED", message: "agents' questions aren't set up" });
@@ -1136,6 +1259,31 @@ const asks = api.router({
     ),
 });
 
+const mergesService = (ctx: LaptopContext) => {
+  if (!ctx.services.merges)
+    throw new TRPCError({ code: "NOT_IMPLEMENTED", message: "merge requests aren't set up" });
+  return ctx.services.merges;
+};
+const merges = api.router({
+  pending: p.meta({ cap: "agents" }).query(({ ctx }) => mergesService(ctx).pending()),
+  watch: p
+    .meta({ cap: "agents" })
+    .subscription(({ ctx, signal }) => stream(mergesService(ctx).changes(signal))),
+  answer: p
+    .meta({ cap: "agents" })
+    .input(
+      z.object({
+        id: z.string().max(256),
+        approve: z.boolean(),
+        method: MergeMethod.nullable(),
+        text: z.string().max(65_000).nullable().default(null),
+      }),
+    )
+    .mutation(async ({ ctx, input }) =>
+      done(ctx, await mergesService(ctx).answer(input.id, input.approve, input.method, input.text)),
+    ),
+});
+
 const rootService = (ctx: LaptopContext) => {
   if (!ctx.services.root)
     throw new TRPCError({
@@ -1150,13 +1298,18 @@ const root = api.router({
     .meta({ cap: "root" })
     .subscription(({ ctx, signal }) => stream(rootService(ctx).changes(signal))),
   history: p
-    .meta({ cap: "root", audit: true, summary: () => "Read the root requests' history" })
+    .meta({
+      cap: "root",
+      audit: true,
+      auditOnce: true,
+      summary: () => "Read the root requests' history",
+    })
     .query(({ ctx }) => rootService(ctx).history()),
   respond: p
     .meta({ cap: "root" })
     .input(
       z.object({
-        id: z.string(),
+        id: z.string().max(256),
         approve: z.boolean(),
         password: z.string().max(1024).nullable().default(null),
         allow: z.array(z.number().int().min(0)).max(64).nullable().default(null),
@@ -1281,9 +1434,12 @@ const terminal = api.router({
       return null;
     }),
   keys: p
-    .meta({ cap: "terminal", record: false })
+    // Written to the log (key names only): Enter or C-p can run a command again.
+    .meta({ cap: "terminal" })
     .input(z.object({ id: TabId, keys: z.array(z.string().max(12)).min(1).max(32) }))
     .mutation(async ({ ctx, input }) => {
+      act(ctx).summary =
+        `Pressed ${input.keys.slice(0, 6).join(" ")}${input.keys.length > 6 ? " …" : ""} in a terminal`;
       await ctx.services.terminal.send(input.id, null, input.keys);
       return null;
     }),
@@ -1318,6 +1474,39 @@ function capOf(action: string): Capability | undefined {
   )[action];
   return proc?._def.meta?.cap;
 }
+
+/** The paths an entry names (a file call's input). */
+const pathsOf = (e: Entry): string[] => {
+  const i = (e.input ?? {}) as Record<string, unknown>;
+  return ["path", "from", "to"].map((k) => i[k]).filter((v): v is string => typeof v === "string");
+};
+const HIDDEN = "(a private file)";
+
+/** The laptop's log, as a device sees it, and what it may undo (pentest, 2026-12-01). */
+const journalGuard = {
+  async show(e: Entry, ctx: LaptopContext): Promise<Entry> {
+    if (ctx.grants.has("files.private")) return e;
+    const priv = pathsOf(e).filter((p) => ctx.services.files.isPrivate?.(p));
+    if (!priv.length) return e;
+    const input = { ...(e.input as Record<string, unknown>) };
+    for (const k of ["path", "from", "to"])
+      if (priv.includes(input[k] as string)) input[k] = HIDDEN;
+    let summary = e.summary;
+    for (const p of priv) summary = summary.split(p).join(HIDDEN);
+    return { ...e, input, summary, ...(e.undo ? { undo: { kind: e.undo.kind, data: {} } } : {}) };
+  },
+  async mayUndo(e: Entry, ctx: LaptopContext): Promise<void> {
+    // A file action: undone only where this device may reach now (the same
+    // check as doing it), not wherever whoever did it could.
+    if (e.action.startsWith("files.")) {
+      const a = { allowPrivate: ctx.grants.has("files.private") };
+      for (const p of pathsOf(e)) await ctx.services.files.check?.(p, a, true);
+    }
+    // A call to an app: that app's own grant too.
+    const app = (e.input as { app?: unknown } | undefined)?.app;
+    if (e.action.startsWith("apps.") && typeof app === "string") allowedApp(ctx, app);
+  },
+};
 
 /** The laptop's apps, for a phone: each one needs its own `app:<id>` grant too. */
 const allowedApp = (ctx: LaptopContext, id: string) => {
@@ -1441,9 +1630,11 @@ export const laptopRouter = api.router({
   appearance,
   clipboard,
   files: filesRouter(api, "files", "files.private", (ctx) => ctx.services.files),
-  journal: journalRouter(api, "journal", (ctx) => ctx.services.undo, capOf),
+  journal: journalRouter(api, "journal", (ctx) => ctx.services.undo, capOf, journalGuard),
   root,
   asks,
+  merges,
+  shelf,
   accounts,
   notifications,
   input,
@@ -1496,7 +1687,7 @@ const admin = api.router({
       .subscription(({ ctx, signal }) => stream(local(ctx).pair.pending(signal))),
     confirm: p
       .meta({ cap: "admin" })
-      .input(z.object({ id: z.string(), accept: z.boolean(), grants: Grants.default([]) }))
+      .input(z.object({ id: z.string().max(256), accept: z.boolean(), grants: Grants.default([]) }))
       .mutation(async ({ ctx, input }) =>
         done(ctx, await local(ctx).pair.confirm(input.id, input.accept, input.grants)),
       ),
@@ -1508,7 +1699,7 @@ const admin = api.router({
       .subscription(({ ctx, signal }) => stream(local(ctx).devices.watch(signal))),
     grant: p
       .meta({ cap: "admin" })
-      .input(z.object({ key: z.string(), grants: Grants }))
+      .input(z.object({ key: z.string().max(256), grants: Grants }))
       .mutation(async ({ ctx, input }) =>
         done(ctx, await local(ctx).devices.grant(input.key, input.grants)),
       ),
@@ -1520,7 +1711,7 @@ const admin = api.router({
       ),
     unpair: p
       .meta({ cap: "admin" })
-      .input(z.object({ key: z.string() }))
+      .input(z.object({ key: z.string().max(256) }))
       .mutation(async ({ ctx, input }) => done(ctx, await local(ctx).devices.unpair(input.key))),
   }),
   log: api.router({
@@ -1528,7 +1719,7 @@ const admin = api.router({
       .meta({ cap: "admin" })
       .input(
         z.object({
-          host: z.string().default("self"),
+          host: z.string().max(256).default("self"),
           after: z.number().int().min(0).default(0),
           limit: z.number().int().min(1).max(1000).default(200),
         }),
@@ -1536,11 +1727,29 @@ const admin = api.router({
       .query(({ ctx, input }) => local(ctx).log.list(input.host, input.after, input.limit)),
     check: p.meta({ cap: "admin" }).query(({ ctx }) => local(ctx).log.check()),
   }),
+  shelf: api.router({
+    add: p
+      .meta({ cap: "admin" })
+      .input(
+        z.object({
+          path: z.string().min(1).max(4096),
+          from: z.string().max(120).nullable().default(null),
+        }),
+      )
+      .mutation(async ({ ctx, input }) =>
+        done(ctx, await local(ctx).shelfAdmin.add(input.path, input.from)),
+      ),
+    list: p.meta({ cap: "admin" }).query(({ ctx }) => local(ctx).shelfAdmin.list()),
+    remove: p
+      .meta({ cap: "admin" })
+      .input(z.object({ id: z.string().max(300) }))
+      .mutation(async ({ ctx, input }) => done(ctx, await local(ctx).shelfAdmin.remove(input.id))),
+  }),
   installApk: p
     .meta({ cap: "admin" })
     .input(
       z.object({
-        key: z.string().nullable().default(null),
+        key: z.string().max(256).nullable().default(null),
         path: z.string().min(1).max(4096),
         from: z.string().max(120).nullable().default(null),
       }),
@@ -1553,7 +1762,7 @@ const admin = api.router({
       .meta({ cap: "admin" })
       .input(
         z.object({
-          key: z.string().nullable().default(null),
+          key: z.string().max(256).nullable().default(null),
           path: z.string().max(100),
           input: z.unknown().optional(),
         }),
@@ -1563,7 +1772,7 @@ const admin = api.router({
       .meta({ cap: "admin" })
       .input(
         z.object({
-          key: z.string().nullable().default(null),
+          key: z.string().max(256).nullable().default(null),
           path: z.string().max(100),
           input: z.unknown().optional(),
         }),
@@ -1639,7 +1848,7 @@ const localApps = api.router({
   /** A phone's apps (`device` null: the phone connected last). */
   phone: p
     .meta({ cap: "admin" })
-    .input(z.object({ device: z.string().nullable().default(null) }))
+    .input(z.object({ device: z.string().max(256).nullable().default(null) }))
     .query(({ ctx, input }) => local(ctx).apps.phoneApps(input.device)),
   /**
    * Call an app on either side (`to`: "phone:vagdevi", "laptop:nada"; the old

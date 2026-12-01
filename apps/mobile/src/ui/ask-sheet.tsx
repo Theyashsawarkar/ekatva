@@ -28,7 +28,7 @@ import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { errorText } from "./errors";
 import { Icon } from "./icon";
-import { Txt, toast } from "./lac";
+import { closeOverlays, DOCK_STEP, Txt, toast, useDockSlot } from "./lac";
 import { useApp, useLink, useWatch, watchOf } from "./state";
 import { font, k } from "./theme";
 
@@ -105,8 +105,11 @@ function AskSheet({
   const shown = useRef(new Animated.Value(1)).current;
   const drag = useRef(new Animated.Value(0)).current;
   const first = useRef(true);
+  const slot = useDockSlot(away ? `ask:${ask.id}` : null);
   useEffect(() => {
     if (away) return;
+    // Over everything: an open sheet or menu would hide it.
+    closeOverlays();
     if (first.current) {
       first.current = false;
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(
@@ -211,7 +214,7 @@ function AskSheet({
           accessibilityLabel={`${ask.requester} asks you: ${ask.questions[0]?.question}. Answer`}
           style={({ pressed }) => [
             s.pill,
-            { marginBottom: insets.bottom + 92, opacity: pressed ? 0.85 : 1 },
+            { marginBottom: insets.bottom + 92 + slot * DOCK_STEP, opacity: pressed ? 0.85 : 1 },
           ]}
         >
           <View style={s.dot} />

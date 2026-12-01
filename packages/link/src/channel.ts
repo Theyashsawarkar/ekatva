@@ -257,9 +257,14 @@ export class Channel implements PortChannel {
     const port = frame[0] as number;
     const more = ((frame[1] as number) & MORE) !== 0;
     const body = frame.subarray(HEADER);
+    // A port nobody listens on: dropped, not kept (a peer could otherwise hold
+    // 16 MB on each of 256 ports, 2026-12-01).
+    if (port !== CONTROL && !this.ports.get(port)?.size) return;
     const parts = this.partial.get(port) ?? [];
     const size = (this.partialSize.get(port) ?? 0) + body.length;
-    if (size > MAX_ASSEMBLED) {
+    let held = body.length;
+    for (const n of this.partialSize.values()) held += n;
+    if (size > MAX_ASSEMBLED || held > MAX_ASSEMBLED * 2) {
       this.close("message too large", CLOSE.protocol);
       return;
     }

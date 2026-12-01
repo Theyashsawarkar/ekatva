@@ -26,6 +26,7 @@ import {
   utf8,
 } from "@ekatva/link";
 import {
+  type Capability,
   channelWebSocket,
   type Journal,
   type LaptopRouter,
@@ -123,6 +124,8 @@ export class LinkManager {
   state: LinkState = { status: "unpaired" };
   client: TRPCClient<LaptopRouter> | null = null;
   private channel: Channel | null = null;
+  /** The linked laptop's name (its welcome's, or an older link's hello's). */
+  private peerName = "";
   private cleanup: (() => void) | null = null;
   private wanted = false;
   private attempts = 0;
@@ -218,7 +221,19 @@ export class LinkManager {
   }
 
   /** Pairs with the laptop in the QR code; `onSas` gets the four emoji to show. */
-  async pair(uri: string, onSas: (emoji: string[]) => void): Promise<LaptopRecord> {
+  /**
+   * Pairs with the laptop in `uri`. After the laptop's yes, `approve` is
+   * asked on the phone (its name, its key's fingerprint, what it may do):
+   * nothing is kept or served until it says yes, with the grants it chose.
+   */
+  async pair(
+    uri: string,
+    onSas: (emoji: string[]) => void,
+    approve: (laptop: {
+      name: string;
+      fingerprint: string;
+    }) => Promise<Capability[] | null> = async () => [...PHONE_DEFAULT],
+  ): Promise<LaptopRecord> {
     if (LinkManager.active && LinkManager.active !== this) LinkManager.active.stop();
     LinkManager.active = this;
     const offer = parseOffer(uri);
@@ -270,14 +285,21 @@ export class LinkManager {
         onSas,
         decisionTimeoutMs: 150_000,
       });
+      const name = nameOf(welcome, channel.peer.name, offer.name);
+      // Your yes on the phone too: nothing is served to it before.
+      const grants = await approve({ name, fingerprint: fingerprintOf(offer.key) });
+      if (!grants) {
+        channel.close("not paired on the phone", 4003);
+        throw new Error("Not paired");
+      }
       const record: LaptopRecord = {
         key: toB64u(offer.key),
-        name: channel.peer.name,
+        name,
         lan: offer.lan,
         url: offer.url ?? null,
         pairedAt: this.now(),
         lastSeen: this.now(),
-        grants: [...PHONE_DEFAULT],
+        grants,
       };
       await this.d.laptops.put(record);
       this.attach(channel, record, via, welcome);
@@ -623,6 +645,9 @@ export class LinkManager {
   ): void {
     this.cleanup?.();
     this.channel = channel;
+    // The laptop's name comes in the welcome (a newer link says nothing about
+    // itself before the phone proved it's paired); an older one put it in its hello.
+    this.peerName = nameOf(welcome, channel.peer.name, laptop.name);
     const grants = ((welcome as { grants?: string[] } | null)?.grants ?? []).slice();
     if ((welcome as { session?: boolean } | null)?.session === false) {
       this.loginScreen(channel, laptop, via, grants);
@@ -665,7 +690,7 @@ export class LinkManager {
     // While in front, the laptop must keep answering (a half-open socket can
     // look connected for minutes otherwise).
     this.stopHeartbeat();
-    void this.d.laptops.update(laptop.key, { lastSeen: this.now(), name: channel.peer.name });
+    void this.d.laptops.update(laptop.key, { lastSeen: this.now(), name: this.peerName });
     this.via = via;
     this.set({ status: "online", laptop: laptop.key, via, grants, session: true });
     this.startHeartbeat();
@@ -695,7 +720,7 @@ export class LinkManager {
     this.client = null;
     this.via = via;
     this.cleanup = () => undefined;
-    void this.d.laptops.update(laptop.key, { lastSeen: this.now(), name: channel.peer.name });
+    void this.d.laptops.update(laptop.key, { lastSeen: this.now(), name: this.peerName });
     this.set({ status: "online", laptop: laptop.key, via, grants, session: false });
     channel.onClose((reason) => {
       if (this.channel !== channel) return;
@@ -778,4 +803,20 @@ export class LinkManager {
         : { status: "unpaired" },
     );
   }
+}
+
+/** The laptop's name: from its welcome, else its hello (an older link), else what was known. */
+export function nameOf(welcome: unknown, hello: string, known: string): string {
+  const w = (welcome as { name?: unknown } | null)?.name;
+  const name = typeof w === "string" && w.trim() ? w : hello.trim() ? hello : known;
+  return name.slice(0, 64);
+}
+
+/** A key's short fingerprint, as both sides show it: "3F9A·12C0·7B44". */
+export function fingerprintOf(key: Uint8Array): string {
+  const hex = [...key.slice(0, 6)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase();
+  return `${hex.slice(0, 4)}·${hex.slice(4, 8)}·${hex.slice(8, 12)}`;
 }

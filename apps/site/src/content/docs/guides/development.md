@@ -43,6 +43,14 @@ a client of the daemon's socket, like the CLI.
   own `XDG_RUNTIME_DIR` and a headless sway, with a made-up MPRIS player
   (`test/session/fakeplayer.py`). Plain `pnpm test` skips them.
 
+## The development build
+
+`apps/mobile/scripts/build-apk.sh --dev` builds a development app (hot reload
+from Metro, `adb reverse tcp:8081 tcp:8081`). It is its own app,
+`io.github.theyashsawarkar.ekatva.dev`, signed with the debug key only and paired
+on its own: a debuggable build can never replace, or pose as, the release app.
+Don't keep it on the phone you use.
+
 ## The phone app's release build
 
 Release builds are kept small on purpose (`apps/mobile/app.json`):

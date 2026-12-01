@@ -12,12 +12,11 @@ use serde_json::{Map, Value, json};
 
 use crate::channel::{Sender, close};
 use crate::crypto::{KeyPair, b64u, from_b64u, random};
+use crate::limits::Limits;
 use crate::store::{Config, Device, Store};
 use crate::wire::Peer;
 
 pub const PAIR_TTL: Duration = Duration::from_secs(120);
-const MAX_FAILURES: u32 = 10;
-const FAILURE_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// Pings every 20 s; a phone silent for three of them is gone.
 pub const KEEPALIVE: Duration = Duration::from_secs(20);
 
@@ -63,7 +62,6 @@ struct Inner {
     greeter: Option<Arc<Peer>>,
     tokens: Vec<([u8; 16], Instant)>,
     pendings: HashMap<String, Pending>,
-    failures: HashMap<String, (u32, Instant)>,
     /// Answers the greeter owes (login requests), by id.
     greeter_calls: HashMap<String, mpsc::Sender<Value>>,
 }
@@ -74,12 +72,14 @@ pub struct Hub {
     store: Store,
     inner: Mutex<Inner>,
     started: Instant,
+    /// Shut-outs and handshakes in flight (limits.rs).
+    pub limits: Arc<Limits>,
 }
 
 impl Hub {
     pub fn new(cfg: Config, me: KeyPair, store: Store) -> Arc<Self> {
         let devices = store.devices();
-        Arc::new(Hub { cfg, me, store, inner: Mutex::new(Inner { devices, ..Default::default() }), started: Instant::now() })
+        Arc::new(Hub { cfg, me, store, inner: Mutex::new(Inner { devices, ..Default::default() }), started: Instant::now(), limits: Arc::new(Limits::default()) })
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -262,7 +262,9 @@ impl Hub {
         let Some(t) = from_b64u(token) else { return false };
         let mut inner = self.lock();
         inner.tokens.retain(|(_, at)| at.elapsed() < PAIR_TTL);
-        let Some(i) = inner.tokens.iter().position(|(x, _)| x.as_slice() == t.as_slice()) else { return false };
+        // Compared in constant time (no early exit on the first differing byte).
+        let same = |x: &[u8]| x.len() == t.len() && x.iter().zip(t.iter()).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0;
+        let Some(i) = inner.tokens.iter().position(|(x, _)| same(x.as_slice())) else { return false };
         inner.tokens.remove(i);
         true
     }
@@ -313,24 +315,11 @@ impl Hub {
     // ----------------------------------------------------- rate limiting
 
     pub fn shut_out(&self, ip: &str) -> bool {
-        let mut inner = self.lock();
-        match inner.failures.get(ip) {
-            Some((_, since)) if since.elapsed() > FAILURE_WINDOW => {
-                inner.failures.remove(ip);
-                false
-            }
-            Some((n, _)) => *n >= MAX_FAILURES,
-            None => false,
-        }
+        self.limits.shut_out(ip)
     }
 
     pub fn failed(&self, ip: &str) {
-        let mut inner = self.lock();
-        let e = inner.failures.entry(ip.to_string()).or_insert((0, Instant::now()));
-        if e.1.elapsed() > FAILURE_WINDOW {
-            *e = (0, Instant::now());
-        }
-        e.0 += 1;
+        self.limits.failed(ip);
     }
 
     // ----------------------------------------------------------- greeter

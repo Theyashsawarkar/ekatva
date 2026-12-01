@@ -154,6 +154,55 @@ export class MemoryStore implements JournalStore {
   }
 }
 
+export type LogStatus = "all" | "undoable" | "failed" | "undone";
+
+export interface LogSearch {
+  /** Words, any order, any case: in the summary, who asked, or "#seq". */
+  query: string;
+  status: LogStatus;
+  order: "newest" | "oldest";
+  limit: number;
+}
+
+/**
+ * Searches a whole log, a page at a time, keeping only what matches (at most
+ * `limit`, the newest or the oldest): what a list too long to send searches
+ * with. Two passes: which entries were undone (an undo comes later in the
+ * log), then the matches.
+ */
+export async function searchLog(
+  since: (after: number, limit: number) => Promise<Entry[]>,
+  q: LogSearch,
+): Promise<Entry[]> {
+  const words = q.query.toLowerCase().split(/\s+/).filter(Boolean);
+  const pages = async (each: (e: Entry) => void) => {
+    let after = 0;
+    for (;;) {
+      const page = await since(after, 1000);
+      if (!page.length) return;
+      for (const e of page) each(e);
+      after = page.at(-1)?.seq ?? after;
+    }
+  };
+  const undone = new Set<number>();
+  if (q.status !== "all") await pages((e) => e.undoes && e.ok && undone.add(e.undoes));
+  const out: Entry[] = [];
+  await pages((e) => {
+    if (q.order === "oldest" && out.length >= q.limit) return;
+    const ok =
+      q.status === "all" ||
+      (q.status === "undoable" && e.ok && !!e.undo && !e.undoes && !undone.has(e.seq)) ||
+      (q.status === "failed" && !e.ok) ||
+      (q.status === "undone" && undone.has(e.seq));
+    if (!ok) return;
+    const hay = `${e.summary} ${e.actor.name} #${e.seq}`.toLowerCase();
+    if (!words.every((w) => hay.includes(w))) return;
+    out.push(e);
+    if (q.order === "newest" && out.length > q.limit) out.shift();
+  });
+  return q.order === "newest" ? out.reverse() : out;
+}
+
 export type Problem = { seq: number; why: string };
 
 /** Checks a run of entries: numbering, links and hashes. */
@@ -282,4 +331,39 @@ export class Mirror {
     this.listeners.add(cb);
     return () => this.listeners.delete(cb);
   }
+}
+
+/**
+ * What an undo needs but the log mustn't hold (2026-12-01, the pentest): the
+ * clipboard's text before a change (a password, a code). The log is read by
+ * every device allowed it and its chain keeps an entry for good, so the text
+ * stays here, in memory only, and the entry holds a reference to it. Such an
+ * undo works until the daemon (or the app) restarts. The newest 32 are kept.
+ */
+const held = new Map<string, string>();
+let heldNext = 0;
+export const undoHeld = {
+  /** Keeps `text`; returns the reference the undo's data carries. */
+  put(text: string): string {
+    const ref = `h${Date.now().toString(36)}${(heldNext++).toString(36)}`;
+    held.set(ref, text);
+    while (held.size > 32) {
+      const oldest = held.keys().next().value;
+      if (oldest === undefined) break;
+      held.delete(oldest);
+    }
+    return ref;
+  },
+  /** The text kept for `ref`, or undefined (restarted since, or pushed out). */
+  get(ref: unknown): string | undefined {
+    return typeof ref === "string" ? held.get(ref) : undefined;
+  },
+};
+
+/** The clipboard text an undo restores: kept apart (`ref`), or in the entry (older ones). */
+export function heldText(data: Record<string, unknown> | undefined): string {
+  if (typeof data?.text === "string") return data.text;
+  const t = undoHeld.get(data?.ref);
+  if (t === undefined) throw new Error("this can't be undone any more (ekatva restarted since)");
+  return t;
 }

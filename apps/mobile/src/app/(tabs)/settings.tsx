@@ -1,258 +1,232 @@
-import { CAPABILITIES, type Capability } from "@ekatva/protocol";
+/**
+ * Settings (2026-12-01, the user's pick: ~/Documents/mockups/ekatva-settings-top.html
+ * T4 over the tiles of S1c). On top, the laptop you're paired with as a glass
+ * card: its name, whether it's connected, and what you'd check (how, from
+ * anywhere, paired, its key). Under it four tiles: the tunnel address (the
+ * one thing about the connection you can change: a tap edits it right there),
+ * then what the laptop may do here, this phone's permissions and history,
+ * each opening its own page. Then Lock now and Pair another, and forgetting the
+ * laptop as a slider (like Power off on Home: a stray tap can't do it; your
+ * fingerprint follows). Apps have their own tab.
+ */
 import Constants from "expo-constants";
+import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
 import { useState } from "react";
-import { Alert, StyleSheet, TextInput, View } from "react-native";
-import { hostOf } from "../../core/tunnel-address";
-import { Btn, Glyph, H2, Item, List, Page, Pill, Sheet, Toggle, Txt, toast } from "../../ui/lac";
-import { PhoneFeatures } from "../../ui/phone-features";
-import { useApp, useLaptop, useLink, usePoll } from "../../ui/state";
-import { font, k } from "../../ui/theme";
+import { Pressable, StyleSheet, View } from "react-native";
+import { Slide } from "../../ui/home/power-row";
+import { Icon, type IconName } from "../../ui/icon";
+import { Glyph, Page, Txt, toast } from "../../ui/lac";
+import { available, usePermissions } from "../../ui/permissions";
+import { AddressSheet } from "../../ui/settings/address-sheet";
+import { awayOf } from "../../ui/settings/away";
+import { PHONE_CAPS } from "../../ui/settings/caps";
+import { useRootsToday } from "../../ui/settings/roots";
+import { useApp, useLaptop, useLink } from "../../ui/state";
+import { k } from "../../ui/theme";
 
-const PHONE_CAPS = (Object.keys(CAPABILITIES) as Capability[]).filter(
-  (k) => CAPABILITIES[k].side === "phone",
-);
+const TONE = { sage: k.sage, amber: k.amber, rose: k.rose } as const;
 
 export default function Settings() {
   const app = useApp();
   const { session } = app;
   const link = useLink();
   const laptop = useLaptop();
+  const { perms } = usePermissions();
+  const today = useRootsToday();
+  /** The laptop's key, shown only when you ask (the eye). */
+  const [showKey, setShowKey] = useState(false);
 
-  const toggle = async (cap: Capability, on: boolean) => {
-    if (!laptop || !session) return;
-    if (
-      on &&
-      CAPABILITIES[cap].risk === "high" &&
-      !(await app.confirm(`Let ${laptop.name} ${CAPABILITIES[cap].title.toLowerCase()}?`))
-    )
-      return;
-    const grants = on
-      ? [...new Set([...laptop.grants, cap])]
-      : laptop.grants.filter((g) => g !== cap);
-    await session.laptops.update(laptop.key, { grants });
-    await session.journal.record({
-      actor: { key: "local", name: "you" },
-      action: "settings.grants",
-      summary: `${laptop.name} may ${on ? "now" : "no longer"}: ${CAPABILITIES[cap].title}`,
-      input: { cap, on },
-      ok: true,
+  const via = link.status === "online" ? link.via : null;
+  const away = awayOf(laptop);
+  const status = via
+    ? { text: "Connected", color: k.sage }
+    : link.status === "connecting"
+      ? { text: "Connecting…", color: k.amber }
+      : { text: "Not connected", color: k.mute };
+  const how =
+    via === "lan"
+      ? "Same Wi-Fi, encrypted"
+      : via === "tunnel"
+        ? "Through the tunnel, encrypted"
+        : link.status === "connecting"
+          ? "Looking for it"
+          : "Not now";
+  /** Where it's reached from away: set on this phone, or what the laptop says. */
+  const address = laptop?.custom ?? laptop?.url ?? null;
+  const [editing, setEditing] = useState(false);
+  const granted = laptop ? PHONE_CAPS.filter((c) => laptop.grants.includes(c)).length : 0;
+  const needed = perms?.filter((p) => p.essential && !p.on).length ?? 0;
+  const allowed = perms?.filter((p) => p.on).length ?? 0;
+
+  const forget = () => {
+    if (!laptop) return;
+    void app.confirm(`Forget ${laptop.name}?`).then(async (ok) => {
+      if (!ok) return;
+      await session?.link.forget(laptop.key);
+      toast(`This phone forgot ${laptop.name}: pair again to reconnect`);
     });
   };
 
-  const forget = () =>
-    Alert.alert(
-      `Forget ${laptop?.name}?`,
-      "This phone stops trusting it. Pair again to reconnect.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Forget",
-          style: "destructive",
-          onPress: () =>
-            void app.confirm("Forget this laptop?").then(async (ok) => {
-              if (ok && laptop) await session?.link.forget(laptop.key);
-            }),
-        },
-      ],
-    );
-
-  const via = link.status === "online" ? link.via : null;
-  const client = link.status === "online" ? session?.link.client : null;
-  const history = usePoll(() => client?.root.history.query() ?? null, [client], 60_000);
-  const today = new Date().toDateString();
-  const rootsToday = (history.data ?? []).filter(
-    (h) => new Date(h.at).toDateString() === today,
-  ).length;
-  const paired = laptop
-    ? new Date(laptop.pairedAt).toLocaleDateString([], { day: "numeric", month: "long" })
-    : "";
-  const state = via
-    ? `Connected ${via === "lan" ? "directly" : "from away"}, encrypted.`
-    : link.status === "connecting"
-      ? "Connecting…"
-      : "Not connected.";
-
-  const [editing, setEditing] = useState(false);
-  // Reachable from anywhere: the phone knows the laptop's tunnel (learnt on
-  // the same Wi-Fi, from its code, or from its mailbox).
-  const away = laptop?.away;
-  const [awayLabel, awayTone, awaySub]: [string, "sage" | "amber" | "rose", string] =
-    away?.state === "missing"
-      ? [
-          "Off",
-          "rose",
-          `${away.problem ?? "The tunnel isn't installed"} on ${laptop?.name}: same Wi-Fi only`,
-        ]
-      : away?.state === "starting"
-        ? ["Opening", "amber", `${laptop?.name} is opening its tunnel`]
-        : laptop?.url
-          ? ["Ready", "sage", "Leave the Wi-Fi and it comes back through the laptop's tunnel"]
-          : ["Not yet", "amber", "Connect once on the same Wi-Fi, or scan the laptop's code"];
-
   return (
     <Page title="Settings">
-      <List>
-        {laptop ? (
-          <Item
-            glyph={<Glyph name="laptop" size={48} radius={14} color={via ? k.steel : k.sub} />}
-            title={
-              <Txt w="600" size={18} lines={1}>
+      {laptop ? (
+        <View style={s.card}>
+          <LinearGradient
+            colors={[`${k.steel}2e`, `${k.steel}00`]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 0.9, y: 0.8 }}
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <Glyph name="laptop" color={k.steel} size={46} radius={15} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Txt display w="700" size={22} lines={1}>
                 {laptop.name}
               </Txt>
-            }
-            sub={
-              <View style={{ marginTop: 2, gap: 4 }}>
-                <Txt size={13} color={k.sub}>
-                  {state} Paired {paired}.
-                </Txt>
-                <Txt mono size={12} color={k.mute} label="The laptop's key, as paired">
-                  {laptop.key.slice(0, 4)} {laptop.key.slice(4, 8)} {laptop.key.slice(8, 12)}{" "}
-                  {laptop.key.slice(12, 16)}
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
+                <View style={[s.dot, { backgroundColor: status.color }]} />
+                <Txt size={13} color={status.color}>
+                  {status.text}
                 </Txt>
               </View>
-            }
-          />
-        ) : (
-          <Item
-            glyph={<Glyph name="qr" size={48} radius={14} color={k.brass2} />}
-            title="No laptop yet"
-            sub="Pair one to start"
-            chev
-            onPress={() => router.push("/pair")}
-          />
-        )}
-      </List>
-
-      {laptop ? (
-        <>
-          <H2>Connection</H2>
-          <List>
-            <Item
-              glyph={via === "tunnel" ? "globe" : via === "lan" ? "wifi" : "offline"}
-              glyphColor={via ? k.sage : link.status === "connecting" ? k.amber : k.mute}
-              title={
-                via === "lan"
-                  ? "On the same Wi-Fi"
-                  : via === "tunnel"
-                    ? "Through the tunnel"
-                    : link.status === "connecting"
-                      ? "Connecting…"
-                      : "Not connected"
-              }
-              sub={
-                via === "lan"
-                  ? "Straight to the laptop, end-to-end encrypted"
-                  : via === "tunnel"
-                    ? "From another network, end-to-end encrypted"
-                    : link.status === "offline" && link.error
-                      ? link.error
-                      : "It keeps trying by itself"
-              }
+            </View>
+          </View>
+          <View style={s.facts}>
+            <Fact
+              label="How"
+              value={via === "lan" ? "Same Wi-Fi" : via === "tunnel" ? "Tunnel" : how}
             />
-            <Item
-              glyph="globe"
-              glyphColor={awayTone === "sage" ? k.sage : awayTone === "amber" ? k.amber : k.rose}
-              title="From anywhere"
-              sub={awaySub}
-              subLines={2}
-              right={<Pill label={awayLabel} tone={awayTone} />}
+            <Fact label="From anywhere" value={away.label} color={TONE[away.tone]} />
+            <Fact
+              label="Paired"
+              value={new Date(laptop.pairedAt).toLocaleDateString([], {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+              })}
             />
-            <Item
-              glyph="pencil"
-              glyphColor={k.brass2}
-              title="Its address from anywhere"
-              sub={
-                laptop.custom
-                  ? `${laptop.custom} (set on this phone)`
-                  : laptop.url
-                    ? `${laptop.url.replace("wss://", "")} (what ${laptop.name} says)`
-                    : `What ${laptop.name} says, once it says one`
-              }
-              subLines={2}
-              chev
-              onPress={() => setEditing(true)}
-            />
-            <Item
-              glyph="qr"
-              glyphColor={k.brass2}
-              title="Scan the laptop's code"
-              sub="Connects from any network, no pairing again"
-              chev
-              onPress={() => router.push("/pair")}
-            />
-          </List>
+            <Fact label="Encrypted" value="End to end" color={k.sage} />
+          </View>
+          <View style={s.keyRow}>
+            <Icon name="key" size={16} color={k.mute} />
+            <Txt size={12} color={k.mute}>
+              Key
+            </Txt>
+            <Txt
+              mono
+              size={12.5}
+              color={showKey ? k.text : k.mute}
+              lines={1}
+              style={{ flex: 1, letterSpacing: showKey ? 0 : 1.5 }}
+              label={showKey ? "The laptop's key, as paired" : "The laptop's key, hidden"}
+            >
+              {showKey
+                ? (laptop.key.slice(0, 16).match(/.{4}/g) ?? []).join(" ")
+                : "•••• •••• •••• ••••"}
+            </Txt>
+            <Pressable
+              onPress={() => setShowKey((v) => !v)}
+              accessibilityRole="button"
+              accessibilityLabel={showKey ? "Hide the key" : "Show the key"}
+              hitSlop={10}
+              style={({ pressed }) => [s.eye, pressed ? { backgroundColor: k.lift } : null]}
+            >
+              <Icon name={showKey ? "eyeOff" : "eye"} size={17} color={k.sub} />
+            </Pressable>
+          </View>
+        </View>
+      ) : (
+        <Pressable
+          onPress={() => router.push("/pair")}
+          accessibilityRole="button"
+          style={({ pressed }) => [s.card, pressed ? { backgroundColor: k.lift } : null]}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <Glyph name="qr" color={k.brass2} size={46} radius={15} />
+            <View style={{ flex: 1 }}>
+              <Txt display w="700" size={20}>
+                No laptop yet
+              </Txt>
+              <Txt size={13} color={k.sub}>
+                Pair one to start
+              </Txt>
+            </View>
+            <Icon name="chev" size={16} color={k.mute} />
+          </View>
+        </Pressable>
+      )}
 
-          <H2>What {laptop.name} may do here</H2>
-          <List inset={16}>
-            {PHONE_CAPS.map((cap) => {
-              const on = laptop.grants.includes(cap);
-              return (
-                <Item
-                  key={cap}
-                  title={CAPABILITIES[cap].title}
-                  sub={CAPABILITIES[cap].detail}
-                  subLines={2}
-                  onPress={() => void toggle(cap, !on)}
-                  label={CAPABILITIES[cap].title}
-                  right={
-                    <Toggle
-                      on={on}
-                      onChange={(v) => void toggle(cap, v)}
-                      label={CAPABILITIES[cap].title}
-                    />
-                  }
-                />
-              );
-            })}
-          </List>
-        </>
-      ) : null}
-
-      <PhoneFeatures />
-
-      <H2>Apps</H2>
-      <List>
-        <Item
-          glyph="apps"
-          glyphColor={k.brass2}
-          title="Apps through ekatva"
-          sub="Other Vayu apps on this phone, and what you allowed"
-          chev
-          onPress={() => router.push("/apps")}
+      <View style={s.grid}>
+        <Tile
+          icon="globe"
+          color={TONE[away.tone]}
+          title="Tunnel address"
+          value={address ? address.replace(/^wss:\/\//, "") : "Add one"}
+          mono={!!address}
+          valueColor={address ? undefined : k.amber}
+          sub={
+            !address
+              ? "for reaching it from away"
+              : laptop?.custom
+                ? `set on this phone · ${away.label.toLowerCase()}`
+                : `${laptop?.name}'s own · ${away.label.toLowerCase()}`
+          }
+          icon2="pencil"
+          disabled={!laptop}
+          onPress={() => setEditing(true)}
         />
-      </List>
-
-      <H2>History</H2>
-      <List>
-        <Item
-          glyph="shield"
-          glyphColor={k.rose}
-          title="Root requests"
-          sub={history.data ? `${rootsToday} today` : undefined}
-          chev
-          onPress={() => router.push("/root-history")}
+        <Tile
+          icon="shield"
+          color={k.brass2}
+          title={`${laptop?.name ?? "Laptop"} may do`}
+          value={laptop ? `${granted} of ${PHONE_CAPS.length}` : "—"}
+          sub="on this phone"
+          disabled={!laptop}
+          onPress={() => router.push("/grants")}
         />
-        <Item glyph="list" title="Action log" chev onPress={() => router.push("/log")} />
-      </List>
+        <Tile
+          icon="key"
+          color={needed ? k.amber : k.sage}
+          title="Permissions"
+          value={!available() || !perms ? "Android only" : needed ? `${needed} missing` : "All set"}
+          valueColor={needed ? k.amber : undefined}
+          sub={perms ? `${allowed} of ${perms.length} allowed` : "this phone"}
+          onPress={() => router.push("/permissions")}
+        />
+        <Tile
+          icon="list"
+          color={k.brass2}
+          title="History"
+          value={today === null ? "Log" : `${today} today`}
+          sub="root requests, actions"
+          onPress={() => router.push("/history")}
+        />
+      </View>
 
-      <List inset={16} style={{ marginTop: 22 }}>
-        <Item
-          title={laptop ? "Pair another laptop" : "Pair with a laptop"}
+      <View style={{ flexDirection: "row", gap: 12, marginTop: 12 }}>
+        <Pill2 icon="lock" label="Lock now" onPress={() => app.lock()} />
+        <Pill2
+          icon="qr"
+          label={laptop ? "Pair another" : "Pair"}
           onPress={() => router.push("/pair")}
         />
-        {laptop ? (
-          <Item title={`Forget ${laptop.name}`} titleColor={k.rose} onPress={forget} />
-        ) : null}
-        <Item title="Lock ekatva now" onPress={() => app.lock()} />
-      </List>
-      <Txt size={13} color={k.sub} align="center" style={{ marginTop: 26 }}>
+      </View>
+      {laptop ? (
+        <Slide
+          label={`Slide to forget ${laptop.name}`}
+          icon="unlink"
+          onDone={forget}
+          style={{ flex: 0, marginTop: 12 }}
+        />
+      ) : null}
+      <Txt size={12.5} color={k.mute} align="center" style={{ marginTop: 22 }}>
         ekatva {Constants.expoConfig?.version}
       </Txt>
       {editing && laptop && session ? (
         <AddressSheet
           name={laptop.name}
-          now={laptop.custom ?? laptop.url?.replace("wss://", "") ?? ""}
+          now={address?.replace("wss://", "") ?? ""}
           custom={!!laptop.custom}
           onSave={async (custom) => {
             await session.laptops.update(laptop.key, { custom });
@@ -276,63 +250,172 @@ export default function Settings() {
   );
 }
 
-/** The laptop's address from anywhere, set on this phone: for a domain changed while away. */
-function AddressSheet({
-  name,
-  now,
-  custom,
-  onSave,
-  onClose,
-}: {
-  name: string;
-  now: string;
-  custom: boolean;
-  onSave: (custom: string | null) => Promise<void>;
-  onClose: () => void;
-}) {
-  const [text, setText] = useState(now);
-  const host = hostOf(text);
+/** One fact of the laptop's card: a small label, its value under it (a quarter of a 2×2 grid). */
+function Fact({ label, value, color }: { label: string; value: string; color?: string }) {
   return (
-    <View style={[StyleSheet.absoluteFill, { zIndex: 40 }]}>
-      <Sheet title="Address from anywhere" onClose={onClose}>
-        <Txt size={14} color={k.sub} style={{ marginBottom: 12, lineHeight: 20 }}>
-          {name} tells this phone its address by itself. Set one here only when it changed while the
-          phone was away (a new domain), or to try another.
-        </Txt>
-        <TextInput
-          value={text}
-          onChangeText={setText}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          placeholder="ekatva-tunnel.example.dev"
-          placeholderTextColor={k.mute}
-          accessibilityLabel="The laptop's address"
-          style={{
-            color: k.text,
-            fontFamily: font.mono,
-            fontSize: 15,
-            backgroundColor: k.ink,
-            borderWidth: 1,
-            borderColor: text && !host ? k.rose : k.line2,
-            borderRadius: 16,
-            paddingHorizontal: 16,
-            paddingVertical: 13,
-            marginBottom: 14,
-          }}
-        />
-        <View style={{ gap: 10 }}>
-          <Btn
-            label="Use this address"
-            kind="solid"
-            disabled={!host}
-            onPress={() => void onSave(host)}
-          />
-          {custom ? (
-            <Btn label={`Use what ${name} says`} onPress={() => void onSave(null)} />
-          ) : null}
-        </View>
-      </Sheet>
+    <View style={s.fact} accessible accessibilityLabel={`${label}: ${value}`}>
+      <Txt size={11.5} color={k.mute} lines={1}>
+        {label}
+      </Txt>
+      <Txt w="600" size={14} color={color ?? k.text} lines={1}>
+        {value}
+      </Txt>
     </View>
   );
 }
+
+/**
+ * An area of Settings, as a tile like Home's: the icon in its rounded square
+ * at the top left, then the name, its value and a line, all on one left edge.
+ */
+function Tile({
+  icon,
+  color,
+  title,
+  value,
+  valueColor,
+  mono,
+  sub,
+  icon2 = "chev",
+  disabled,
+  onPress,
+}: {
+  icon: IconName;
+  color: string;
+  title: string;
+  value: string;
+  valueColor?: string;
+  /** The value in the monospace face (an address). */
+  mono?: boolean;
+  sub: string;
+  /** The corner icon: what a tap does (chev: opens a page; pencil: edits here). */
+  icon2?: IconName;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}: ${value}, ${sub}`}
+      style={({ pressed }) => [
+        s.tile,
+        { opacity: disabled ? 0.4 : 1 },
+        pressed ? { backgroundColor: k.plum } : null,
+      ]}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+        <View style={s.tileIcon}>
+          <Icon name={icon} size={20} color={color} />
+        </View>
+        <Icon name={icon2} size={15} color={k.mute} />
+      </View>
+      <View style={{ gap: 1 }}>
+        <Txt size={13} color={k.sub} lines={1}>
+          {title}
+        </Txt>
+        {mono ? (
+          <Txt
+            mono
+            size={12.5}
+            color={valueColor ?? k.text}
+            lines={2}
+            style={{ marginVertical: 3 }}
+          >
+            {value}
+          </Txt>
+        ) : (
+          <Txt display w="700" size={18} color={valueColor ?? k.text} lines={1}>
+            {value}
+          </Txt>
+        )}
+        <Txt size={12} color={k.mute} lines={1}>
+          {sub}
+        </Txt>
+      </View>
+    </Pressable>
+  );
+}
+
+/** Lock now, Pair another: a pill as tall as the slider under it. */
+function Pill2({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={({ pressed }) => [s.pill, pressed ? { backgroundColor: k.plum } : null]}
+    >
+      <Icon name={icon} size={19} color={k.brass2} />
+      <Txt w="600" size={14.5}>
+        {label}
+      </Txt>
+    </Pressable>
+  );
+}
+
+const s = StyleSheet.create({
+  card: {
+    borderWidth: 1,
+    borderColor: k.line,
+    borderRadius: 26,
+    padding: 16,
+    gap: 14,
+    overflow: "hidden",
+    backgroundColor: k.tile,
+  },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  facts: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  fact: {
+    flexBasis: "47%",
+    flexGrow: 1,
+    gap: 2,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 14,
+    backgroundColor: k.lift,
+  },
+  keyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingLeft: 12,
+    paddingRight: 4,
+    height: 40,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: k.line,
+  },
+  eye: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: 12, marginTop: 12 },
+  tile: {
+    flexBasis: "47%",
+    flexGrow: 1,
+    borderWidth: 1,
+    borderColor: k.line,
+    borderRadius: 24,
+    padding: 14,
+    gap: 12,
+    backgroundColor: k.tile,
+  },
+  tileIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    backgroundColor: k.plum,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pill: {
+    flex: 1,
+    height: 64,
+    borderRadius: 32,
+    borderWidth: 1,
+    borderColor: k.line2,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+});

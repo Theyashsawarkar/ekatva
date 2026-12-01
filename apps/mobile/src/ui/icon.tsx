@@ -62,6 +62,12 @@ const ICONS = {
   bolt: P("M13 3 5 13.5h6L10 21l8-10.5h-6z"),
   vol: P("M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"),
   mute: P("M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5"),
+  camera: P(
+    "M4 8.5A2.5 2.5 0 0 1 6.5 6h1.8l1.4-2h4.6l1.4 2h1.8A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5zM12 9.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z",
+  ),
+  attach: P(
+    "M20 11.5l-8 8a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l8-8",
+  ),
   sun: (
     <>
       <Circle cx={12} cy={12} r={4} />
@@ -175,6 +181,20 @@ const ICONS = {
   undo: P("M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"),
   trash: P("M4.5 7h15M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4.5h6V7"),
   download: P("M12 4v11M7 10.5l5 5 5-5M5 19.5h14"),
+  music: (
+    <>
+      {P("M9 17.5V6l10-2v11.5")}
+      <Circle cx={7} cy={17.5} r={2.5} />
+      <Circle cx={17} cy={15.5} r={2.5} />
+    </>
+  ),
+  video: (
+    <>
+      <Rect x={3.5} y={6} width={12} height={12} rx={2.5} />
+      {P("m15.5 10.5 5-3v9l-5-3")}
+    </>
+  ),
+  code: P("m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"),
   info: (
     <>
       <Circle cx={12} cy={12} r={8.5} />
@@ -196,6 +216,67 @@ const ICONS = {
     "M5 4.5h3l1.5 4-2 1.2a10 10 0 0 0 4.8 4.8l1.2-2 4 1.5v3a1.5 1.5 0 0 1-1.6 1.5A15 15 0 0 1 3.5 6.1 1.5 1.5 0 0 1 5 4.5z",
   ),
   power: P("M12 3.5v8M7.2 6.5a7 7 0 1 0 9.6 0"),
+  // A branch joining the main line.
+  merge: (
+    <>
+      <Circle cx={6} cy={5} r={2.2} />
+      <Circle cx={6} cy={19} r={2.2} />
+      <Circle cx={18} cy={14} r={2.2} />
+      {P("M6 7.2v9.6M6 7.2c0 4.6 4 6.8 9.8 6.8")}
+    </>
+  ),
+  branch: (
+    <>
+      <Circle cx={6} cy={5} r={2.2} />
+      <Circle cx={6} cy={19} r={2.2} />
+      <Circle cx={18} cy={7} r={2.2} />
+      {P("M6 7.2v9.6M18 9.2c0 5-12 3-12 7.6")}
+    </>
+  ),
+  commit: (
+    <>
+      <Circle cx={12} cy={12} r={3.2} />
+      {P("M3.5 12h5.3M15.2 12h5.3")}
+    </>
+  ),
+  eye: (
+    <>
+      {P("M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z")}
+      <Circle cx={12} cy={12} r={2.8} />
+    </>
+  ),
+  eyeOff: P(
+    "M4 4l16 16M10.6 6.1A9.6 9.6 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-2.9 3.6M6.3 7.6C3.9 9.3 2.5 12 2.5 12S6 18.5 12 18.5a8.7 8.7 0 0 0 4.2-1.1M9.9 9.9a3 3 0 0 0 4.2 4.2",
+  ),
+  // Two arrows, each way: switch between two views.
+  swap: P("M7 4 3.5 7.5 7 11M3.5 7.5h14M17 13l3.5 3.5L17 20M20.5 16.5h-14"),
+  // A chain, cut: forgetting a pairing.
+  unlink: P(
+    "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1M4 4l16 16",
+  ),
+  // Three commits converging into one.
+  squash: (
+    <>
+      <Circle cx={5} cy={5.5} r={1.9} />
+      <Circle cx={5} cy={12} r={1.9} />
+      <Circle cx={5} cy={18.5} r={1.9} />
+      <Circle cx={18} cy={12} r={2.8} />
+      {P("M6.8 6.3 15.4 10.9M6.9 12h8.3M6.8 17.7l8.6-4.6")}
+    </>
+  ),
+  // No: an ✕ in a ring.
+  deny: (
+    <>
+      <Circle cx={12} cy={12} r={8.5} />
+      {P("m9 9 6 6M15 9l-6 6")}
+    </>
+  ),
+  clock: (
+    <>
+      <Circle cx={12} cy={12} r={8.5} />
+      {P("M12 7.5V12l3 2")}
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof ICONS;

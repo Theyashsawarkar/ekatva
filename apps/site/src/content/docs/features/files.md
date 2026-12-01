@@ -17,6 +17,16 @@ on the laptop. The laptop can do the same on the phone.
 - **ekatva's own state is never reachable**, not even with that grant: a phone
   must not be able to rewrite its own grants or the action log.
 
+## Finding things
+
+Each folder has a search (any words, any order) and a sort beside its count:
+name A–Z or Z–A, newest, oldest or biggest, folders first. Above the places,
+the storage tile shows what fills the disk by kind (pictures, videos, music,
+APKs, archives, PDFs & documents), for the laptop and the phone; tap a kind
+for its biggest files. The laptop's is a quiet daily scan of the shared
+folders; the phone's comes from Android's index and needs all-files access
+(the tile says so when it's off).
+
 ## Nothing is destroyed
 
 | You do | ekatva first | Undo |

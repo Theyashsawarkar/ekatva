@@ -149,7 +149,14 @@ export class Session {
       },
     );
     await apps.start();
-    const packages = p.packages ? new PhonePackages(p.fs, p.kv, p.packages) : null;
+    // Builds come from the laptop's app shelf, through the link.
+    const packages = p.packages
+      ? new PhonePackages(p.fs, p.kv, p.packages, () => {
+          const client = link?.client;
+          if (!client || link?.state.status !== "online") return null;
+          return (id, offset, length) => client.shelf.read.query({ id, offset, length });
+        })
+      : null;
     const services = phoneServices(p.device, files, share, apps.services(), packages);
     let session: Session | null = null;
     link = new LinkManager({

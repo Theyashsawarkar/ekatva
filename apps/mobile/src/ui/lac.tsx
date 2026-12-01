@@ -15,6 +15,7 @@ import {
 import {
   Animated,
   KeyboardAvoidingView,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -539,11 +540,97 @@ export function Sheet({
   );
 }
 
+/**
+ * Puts a sheet above everything, the floating tab bar included: a sheet drawn
+ * inside a tab's screen sat under the bar, which hid its buttons (2026-12-01).
+ * Back (Android) closes it.
+ */
+export function Overlay({
+  children,
+  onClose,
+  keep = false,
+}: {
+  children: ReactNode;
+  onClose: () => void;
+  /** A form being filled in: not closed for a sheet that opens by itself (what's typed stays). */
+  keep?: boolean;
+}) {
+  useOverlayCloser(!keep, onClose);
+  return (
+    <Modal
+      visible
+      transparent
+      animationType="none"
+      onRequestClose={onClose}
+      statusBarTranslucent
+      navigationBarTranslucent
+    >
+      {children}
+      {/* A modal is a window of its own: toasts said from inside it show here. */}
+      <Toaster />
+    </Modal>
+  );
+}
+
+/* ---------- what's open over the page, and the bottom dock ---------- */
+
+/**
+ * Overlays and menus open now (each a window of its own, over everything).
+ * A sheet that opens by itself (a merge, a question, a root request) closes
+ * them first: it would be hidden under them (2026-12-01).
+ */
+const overlayClosers = new Set<{ close: () => void }>();
+
+/** Closes every overlay and menu open now. */
+export function closeOverlays() {
+  for (const o of [...overlayClosers]) o.close();
+}
+
+/** While `open`, `close` is how closeOverlays() closes this one. */
+export function useOverlayCloser(open: boolean, close: () => void) {
+  useEffect(() => {
+    if (!open) return;
+    const o = { close };
+    overlayClosers.add(o);
+    return () => {
+      overlayClosers.delete(o);
+    };
+  }, [open, close]);
+}
+
+/** What waits above the tab bar (a put-away merge or question, an install), in order. */
+let dock = "";
+const dockSubs = new Set<() => void>();
+const setDock = (ids: string[]) => {
+  dock = ids.join("\n");
+  for (const f of dockSubs) f();
+};
+/** How far apart the dock's pills are. */
+export const DOCK_STEP = 68;
+
+/**
+ * A place in the bottom dock while `id` is set: its index (0 the lowest), so
+ * pills put away at once stack instead of covering each other.
+ */
+export function useDockSlot(id: string | null): number {
+  useEffect(() => {
+    if (!id) return;
+    setDock([...(dock ? dock.split("\n") : []), id]);
+    return () => setDock((dock ? dock.split("\n") : []).filter((x) => x !== id));
+  }, [id]);
+  const now = useSyncExternalStore(
+    (cb) => {
+      dockSubs.add(cb);
+      return () => dockSubs.delete(cb);
+    },
+    () => dock,
+  );
+  return id ? Math.max(0, (now ? now.split("\n") : []).indexOf(id)) : 0;
+}
+
 /* ---------- toast ---------- */
 
 let toastText: { text: string; at: number } | null = null;
-/** The last toast's text, kept while it fades out. */
-let toastLast = "";
 const toastSubs = new Set<() => void>();
 const emit = () => {
   for (const f of toastSubs) f();
@@ -552,7 +639,6 @@ const emit = () => {
 /** A short note at the bottom, gone in a moment. */
 export function toast(text: string) {
   toastText = { text, at: Date.now() };
-  toastLast = text;
   emit();
   const mine = toastText;
   setTimeout(() => {
@@ -572,6 +658,14 @@ export function Toaster() {
     },
     () => toastText,
   );
+  // The text lives in state, kept while it fades out. (Not a module variable:
+  // the React Compiler caches what render reads from one, and every toast
+  // showed the first one's text, 2026-12-01.)
+  const [last, setLast] = useState("");
+  useEffect(() => {
+    if (t) setLast(t.text);
+  }, [t]);
+  const shown = t?.text ?? last;
   const insets = useSafeAreaInsets();
   const o = useState(() => new Animated.Value(0))[0];
   useEffect(() => {
@@ -587,10 +681,10 @@ export function Toaster() {
       accessibilityLiveRegion="polite"
       style={[l.toastWrap, { bottom: 104 + insets.bottom, opacity: o }]}
     >
-      {toastLast ? (
+      {shown ? (
         <View style={l.toast}>
           <Txt w="600" size={14} color={k.ink}>
-            {toastLast}
+            {shown}
           </Txt>
         </View>
       ) : null}

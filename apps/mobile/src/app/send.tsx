@@ -4,6 +4,7 @@
  * in any app with what was shared.
  */
 import * as Clipboard from "expo-clipboard";
+import { Directory, Paths } from "expo-file-system";
 import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Pressable, TextInput, View } from "react-native";
@@ -21,7 +22,20 @@ import { size } from "../ui/transfer";
 function parseShared(raw: string | undefined): Shared | null {
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as Shared;
+    const s = JSON.parse(raw) as Shared;
+    // Only the copies "Share → ekatva" made (in the app's cache, shared/): a
+    // link (ekatva://send?shared=…) from a web page can't name a file of the
+    // app's own to send off (2026-12-01).
+    const ours = new Directory(Paths.cache, "shared").uri;
+    return {
+      text: typeof s?.text === "string" ? s.text : null,
+      files: (Array.isArray(s?.files) ? s.files : []).filter(
+        (f) =>
+          typeof f?.uri === "string" &&
+          f.uri.startsWith(ours) &&
+          !f.uri.slice(ours.length).includes(".."),
+      ),
+    } as Shared;
   } catch {
     return null;
   }

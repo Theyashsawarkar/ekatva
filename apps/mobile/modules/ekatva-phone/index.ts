@@ -57,6 +57,24 @@ export interface SmsMessage {
   mine: boolean;
 }
 
+/** The phone's storage, and what fills it by kind (StorageKinds.kt). */
+export interface PhoneStorage {
+  total: number;
+  free: number;
+  /** Where the shared storage starts (/storage/emulated/0): Files' "~". */
+  root: string;
+  kinds: {
+    kind: "pictures" | "videos" | "music" | "apks" | "archives" | "docs";
+    bytes: number;
+    count: number;
+    top: { path: string; name: string; size: number }[];
+  }[];
+  /** The newest files, newest first (`at`: ms). */
+  recent?: { path: string; name: string; size: number; at: number }[];
+  /** No all-files access: the kinds and recent files can't be read (older builds: absent). */
+  limited?: boolean;
+}
+
 interface Native {
   /** Reads a QR code with Google's code scanner (Play services); rejects E_CANCELLED if closed. */
   scanQr(): Promise<string>;
@@ -118,6 +136,8 @@ interface Native {
     versionName: string;
     versionCode: number;
     cert: string;
+    /** The file's SHA-256, hex (older builds: absent). */
+    sha256?: string;
   }>;
   appInstalled(pkg: string): { versionName: string; versionCode: number; cert: string } | null;
   installApk(
@@ -129,6 +149,10 @@ interface Native {
     label: string,
   ): Promise<{ ok: boolean; cancelled: boolean; message: string }>;
   openApp(pkg: string): Promise<void>;
+  /** Another app's launcher icon, a PNG (base64) `px` pixels square; null when it isn't installed. */
+  appIcon(pkg: string, px: number): Promise<string | null>;
+  /** The phone's storage (bytes) and what fills it, by kind, with each kind's biggest files. */
+  storageKinds(): Promise<PhoneStorage>;
   appLogs(
     pkg: string,
     lines: number,
@@ -183,6 +207,13 @@ interface Native {
       json?: string;
     }) => void,
   ): { remove(): void };
+  /** `data`: unpadded base64url. */
+  addListener(
+    event: "onBeacon",
+    cb: (e: { from: string; data: string }) => void,
+  ): {
+    remove(): void;
+  };
   /** To an app: "welcome", "result" or "incoming". */
   appSend(pkg: string, what: "welcome" | "result" | "incoming", json: string): void;
   appDecide(pkg: string, cert: string, id: string, name: string, allow: boolean): void;
@@ -192,16 +223,10 @@ interface Native {
     id: string;
     name: string;
     state: "allowed" | "denied";
+    at?: number;
   }[];
   appRevoke(pkg: string): void;
   appReady(): void;
-  /** `data`: unpadded base64url. */
-  addListener(
-    event: "onBeacon",
-    cb: (e: { from: string; data: string }) => void,
-  ): {
-    remove(): void;
-  };
 }
 
 export const phone = requireOptionalNativeModule<Native>("EkatvaPhone");

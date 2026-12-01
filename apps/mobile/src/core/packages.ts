@@ -1,7 +1,8 @@
 /**
  * Apps the laptop installs on this phone (APKs: a build an agent just made).
- * The APK comes in pieces into the app's own cache (never Download), is read
- * first (its package, version, signing key), checked, then installed through
+ * Two steps (2026-12-01): the phone downloads the build from the laptop's app
+ * shelf into its own cache (never Download), its progress shown, then reads it
+ * (its package, version, signing key), checks it and installs it through
  * Android's PackageInstaller (core of it in Installer.kt):
  *
  * - a new app: Android asks you on the phone (its own dialog; nothing
@@ -22,6 +23,8 @@ import {
   type InstallOutcome,
   PACKAGE_MAX,
   type PhonePackage,
+  PIECE,
+  type ShelfItem,
 } from "@ekatva/protocol";
 import type { Fs } from "./files";
 
@@ -60,41 +63,80 @@ export interface KV {
   set(key: string, value: string): Promise<void>;
 }
 
-interface Incoming {
-  path: string;
-  name: string;
+/** Reads a piece of a build on the laptop's shelf (the link). */
+export type ShelfReader = (
+  id: string,
+  offset: number,
+  length: number,
+) => Promise<{ data: string; eof: boolean }>;
+
+/** One install, as the phone shows it: downloading (with how far), installing, then how it ended. */
+export interface InstallJob {
+  id: string;
+  label: string;
+  versionName: string;
+  from: string;
   size: number;
   got: number;
+  stage: "downloading" | "installing" | "done" | "failed";
+  outcome: InstallOutcome["outcome"] | null;
+  message: string | null;
   at: number;
 }
 
 const KEY = "packages";
-const STALL_MS = 2 * 60_000;
-/** Received APKs not installed within this long are deleted. */
-const KEEP_MS = 30 * 60_000;
+/** How long an install waits for your answer in Android's dialog. */
+const INSTALL_WAIT_MS = 10 * 60_000;
+/** A finished install stays on screen this long. */
+const SHOWN_MS = 8_000;
 
 const b64Length = (b64: string) => {
   const pad = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
   return Math.floor((b64.length * 3) / 4) - pad;
 };
 
-const randomId = () => {
-  const bytes = new Uint8Array(12);
-  globalThis.crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-};
-
 export class PhonePackages {
-  private incoming = new Map<string, Incoming>();
-  /** Received and read, waiting to be installed: ref → where and what. */
-  private ready = new Map<string, { path: string; apk: ApkInfo; at: number }>();
+  private jobs = new Map<string, InstallJob>();
+  private subs = new Set<(jobs: InstallJob[]) => void>();
 
   constructor(
     private readonly fs: Fs,
     private readonly kv: KV,
     private readonly host: PackageHost,
+    /** The laptop's shelf, through the link (null while not connected). */
+    private readonly shelf: () => ShelfReader | null = () => null,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /** Installs going on (and just ended), for the screen: called at once and on every change. */
+  watch(cb: (jobs: InstallJob[]) => void): () => void {
+    this.subs.add(cb);
+    cb(this.current());
+    return () => this.subs.delete(cb);
+  }
+
+  private current(): InstallJob[] {
+    return [...this.jobs.values()].sort((a, b) => a.at - b.at);
+  }
+
+  private set(id: string, change: Partial<InstallJob>): void {
+    const j = this.jobs.get(id);
+    if (!j) return;
+    Object.assign(j, change);
+    const list = this.current();
+    for (const cb of this.subs) cb(list);
+  }
+
+  /** Takes a finished job's card away a moment later (not a newer job of the same id). */
+  private end(id: string): void {
+    const job = this.jobs.get(id);
+    setTimeout(() => {
+      if (this.jobs.get(id) !== job) return;
+      this.jobs.delete(id);
+      const list = this.current();
+      for (const cb of this.subs) cb(list);
+    }, SHOWN_MS);
+  }
 
   private async kept(): Promise<PhonePackage[]> {
     try {
@@ -125,58 +167,95 @@ export class PhonePackages {
     return out.sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
-  async begin(name: string, size: number, _from: string): Promise<{ id: string }> {
-    if (size > PACKAGE_MAX) throw new Error("too big for an app");
-    if (!/\.apk$/i.test(name)) throw new Error("only an .apk installs");
-    await this.prune();
+  /** Downloads a build from the laptop's shelf, then installs it. */
+  async fetch(item: ShelfItem, from: string): Promise<Done<InstallOutcome>> {
+    if (item.size > PACKAGE_MAX) throw new Error("too big for an app");
+    const read = this.shelf();
+    if (!read) throw new Error("the laptop isn't connected");
+    if (
+      [...this.jobs.values()].some(
+        (j) => j.id === item.id && (j.stage === "downloading" || j.stage === "installing"),
+      )
+    )
+      throw new Error(`${item.label} ${item.versionName} is already on its way`);
+    this.jobs.set(item.id, {
+      id: item.id,
+      label: item.label,
+      versionName: item.versionName,
+      from,
+      size: item.size,
+      got: 0,
+      stage: "downloading",
+      outcome: null,
+      message: null,
+      at: this.now(),
+    });
+    this.set(item.id, {});
+    // Out of the app, a notification says it's coming (in it, the card shows how far).
+    this.host.notify(
+      `Downloading ${item.label} ${item.versionName}`,
+      `From the laptop, for ${from}`,
+    );
     const dir = await this.host.dir();
     await this.fs.mkdir(dir).catch(() => undefined);
-    const id = randomId();
-    const path = `${dir}/${id}.apk`;
-    await this.fs.write(path, "");
-    this.incoming.set(id, { path, name, size, got: 0, at: this.now() });
-    return { id };
-  }
-
-  async put(id: string, data: string): Promise<void> {
-    const inc = this.incoming.get(id);
-    if (!inc) throw new Error("no such transfer (it timed out?)");
-    const n = b64Length(data);
-    if (inc.got + n > inc.size) {
-      this.incoming.delete(id);
-      await this.fs.remove(inc.path).catch(() => undefined);
-      throw new Error("more data than announced");
-    }
-    await this.fs.append(inc.path, data);
-    inc.got += n;
-    inc.at = this.now();
-  }
-
-  async finish(id: string): Promise<{ ref: string; apk: ApkInfo }> {
-    const inc = this.incoming.get(id);
-    if (!inc) throw new Error("no such transfer (it timed out?)");
-    this.incoming.delete(id);
-    if (inc.got !== inc.size) {
-      await this.fs.remove(inc.path).catch(() => undefined);
-      throw new Error(`incomplete: ${inc.got} of ${inc.size} bytes`);
-    }
-    let info: Omit<ApkInfo, "size">;
+    const path = `${dir}/${item.package}-${item.versionCode}.apk`;
     try {
-      info = await this.host.apkInfo(inc.path);
+      // 1. Download, piece by piece, its progress on the screen.
+      await this.fs.write(path, "");
+      let got = 0;
+      for (let eof = false; !eof; ) {
+        const r = await read(item.id, got, PIECE);
+        await this.fs.append(path, r.data);
+        got += b64Length(r.data);
+        eof = r.eof || got >= item.size;
+        this.set(item.id, { got });
+      }
+      if (got !== item.size) throw new Error(`downloaded ${got} of ${item.size} bytes: try again`);
+      // 2. Install it, if it's the very build the laptop offered (its hash).
+      this.set(item.id, { stage: "installing" });
+      const info = await this.host.apkInfo(path);
+      const sha = (info as { sha256?: string }).sha256;
+      if (sha && item.sha256 && sha !== item.sha256)
+        throw new Error(
+          "the download doesn't match the build on the laptop (rebuilt meanwhile?): try again",
+        );
+      const apk: ApkInfo = { ...info, size: item.size };
+      // Android's dialog swiped away without an answer never says so: after
+      // 10 minutes it's given up, so the job ends and can be tried again.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const done = await Promise.race([
+        this.installFile(path, apk, from),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () =>
+              reject(new Error("no answer to Android's install dialog in 10 minutes: try again")),
+            INSTALL_WAIT_MS,
+          );
+        }),
+      ]).finally(() => clearTimeout(timer));
+      this.set(item.id, {
+        stage: ["installed", "updated", "reinstalled"].includes(done.value.outcome)
+          ? "done"
+          : "failed",
+        outcome: done.value.outcome,
+        message: done.value.message,
+      });
+      return done;
     } catch (e) {
-      await this.fs.remove(inc.path).catch(() => undefined);
-      throw new Error(`${inc.name} isn't an app Android can read: ${(e as Error).message}`);
+      this.set(item.id, { stage: "failed", outcome: "failed", message: (e as Error).message });
+      throw e;
+    } finally {
+      await this.fs.remove(path).catch(() => undefined);
+      this.end(item.id);
     }
-    const apk: ApkInfo = { ...info, size: inc.size };
-    this.ready.set(id, { path: inc.path, apk, at: this.now() });
-    return { ref: id, apk };
   }
 
-  async install(ref: string, from: string): Promise<Done<InstallOutcome>> {
-    const r = this.ready.get(ref);
-    if (!r) throw new Error("that APK isn't here any more: send it again");
-    this.ready.delete(ref);
-    const { apk } = r;
+  /** The checks, then Android's PackageInstaller; keeps track of what it installed. */
+  private async installFile(
+    path: string,
+    apk: ApkInfo,
+    from: string,
+  ): Promise<Done<InstallOutcome>> {
     const out = (
       outcome: InstallOutcome["outcome"],
       message: string | null,
@@ -191,56 +270,52 @@ export class PhonePackages {
       },
       summary,
     });
-    try {
-      const before = await this.host.installed(apk.package);
-      if (before && before.cert && apk.cert && before.cert !== apk.cert)
-        return out(
-          "refused",
-          `${apk.label} on the phone is signed by another key: uninstall it first (its data goes with it)`,
-          `Didn't install ${apk.label}: signed by another key`,
-        );
-      if (before && apk.versionCode < before.versionCode)
-        return out(
-          "refused",
-          `the phone has a newer ${apk.label} (${before.versionName}): Android doesn't go back a version`,
-          `Didn't install ${apk.label} ${apk.versionName}: the phone has ${before.versionName}`,
-        );
-      const done = await this.host.install(r.path);
-      if (!done.ok)
-        return done.cancelled
-          ? out("cancelled", "you said no on the phone", `${apk.label}: you didn't install it`)
-          : out(
-              "failed",
-              done.message || "Android didn't install it",
-              `Couldn't install ${apk.label}`,
-            );
-      const outcome: InstallOutcome["outcome"] = !before
-        ? "installed"
-        : apk.versionCode > before.versionCode
-          ? "updated"
-          : "reinstalled";
-      const at = this.now();
-      const list = await this.kept();
-      const was = list.find((p) => p.package === apk.package);
-      const entry: PhonePackage = {
-        package: apk.package,
-        label: apk.label,
-        versionName: apk.versionName,
-        versionCode: apk.versionCode,
-        cert: apk.cert,
-        from,
-        installedAt: was?.installedAt ?? at,
-        updatedAt: at,
-        present: true,
-      };
-      await this.keep([entry, ...list.filter((p) => p.package !== apk.package)]);
-      const verb =
-        outcome === "installed" ? "Installed" : outcome === "updated" ? "Updated" : "Reinstalled";
-      this.host.notify(`${verb} ${apk.label}`, `${apk.versionName}, from ${from}`);
-      return out(outcome, null, `${verb} ${apk.label} ${apk.versionName} on the phone`);
-    } finally {
-      await this.fs.remove(r.path).catch(() => undefined);
-    }
+    const before = await this.host.installed(apk.package);
+    if (before?.cert && apk.cert && before.cert !== apk.cert)
+      return out(
+        "refused",
+        `${apk.label} on the phone is signed by another key: uninstall it first (its data goes with it)`,
+        `Didn't install ${apk.label}: signed by another key`,
+      );
+    if (before && apk.versionCode < before.versionCode)
+      return out(
+        "refused",
+        `the phone has a newer ${apk.label} (${before.versionName}): Android doesn't go back a version`,
+        `Didn't install ${apk.label} ${apk.versionName}: the phone has ${before.versionName}`,
+      );
+    const done = await this.host.install(path);
+    if (!done.ok)
+      return done.cancelled
+        ? out("cancelled", "you said no on the phone", `${apk.label}: you didn't install it`)
+        : out(
+            "failed",
+            done.message || "Android didn't install it",
+            `Couldn't install ${apk.label}`,
+          );
+    const outcome: InstallOutcome["outcome"] = !before
+      ? "installed"
+      : apk.versionCode > before.versionCode
+        ? "updated"
+        : "reinstalled";
+    const at = this.now();
+    const list = await this.kept();
+    const was = list.find((p) => p.package === apk.package);
+    const entry: PhonePackage = {
+      package: apk.package,
+      label: apk.label,
+      versionName: apk.versionName,
+      versionCode: apk.versionCode,
+      cert: apk.cert,
+      from,
+      installedAt: was?.installedAt ?? at,
+      updatedAt: at,
+      present: true,
+    };
+    await this.keep([entry, ...list.filter((p) => p.package !== apk.package)]);
+    const verb =
+      outcome === "installed" ? "Installed" : outcome === "updated" ? "Updated" : "Reinstalled";
+    this.host.notify(`${verb} ${apk.label}`, `${apk.versionName}, from ${from}`);
+    return out(outcome, null, `${verb} ${apk.label} ${apk.versionName} on the phone`);
   }
 
   async uninstall(pkg: string, _from: string): Promise<Done<InstallOutcome>> {
@@ -290,20 +365,5 @@ export class PhonePackages {
   /** Forgets one ekatva no longer has (uninstalled some other way). */
   async forget(pkg: string): Promise<void> {
     await this.keep((await this.kept()).filter((x) => x.package !== pkg));
-  }
-
-  /** Transfers gone quiet, and APKs never installed: deleted. */
-  private async prune(): Promise<void> {
-    const t = this.now();
-    for (const [id, inc] of this.incoming)
-      if (t - inc.at > STALL_MS) {
-        this.incoming.delete(id);
-        await this.fs.remove(inc.path).catch(() => undefined);
-      }
-    for (const [ref, r] of this.ready)
-      if (t - r.at > KEEP_MS) {
-        this.ready.delete(ref);
-        await this.fs.remove(r.path).catch(() => undefined);
-      }
   }
 }

@@ -165,8 +165,9 @@ const SHADE = "M32 56 C32 36 45 24 60 24 C75 24 88 36 88 56 Z";
 
 const t = StyleSheet.create({
   tile: {
-    minHeight: 132,
-    padding: 16,
+    minHeight: 120,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     borderRadius: 26,
     borderWidth: 1,
     borderColor: k.line,

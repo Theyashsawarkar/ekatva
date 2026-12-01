@@ -310,6 +310,7 @@ class EkatvaPhoneModule : Module() {
     // "Download to the phone" (Saver.kt): Pictures/ekatva or Download/ekatva, no permission needed.
     AsyncFunction("saveToPhone") { uri: String, name: String, mime: String -> Saver.save(context, uri, name, mime) }
 
+
     // Apps from the laptop (Installer.kt): read an APK, install, uninstall, open, its logs.
     AsyncFunction("apkInfo") { path: String -> Installer.apkInfo(context, path) }
     Function("appInstalled") { pkg: String -> Installer.installed(context, pkg) }
@@ -322,6 +323,10 @@ class EkatvaPhoneModule : Module() {
       Installer.uninstall(context, pkg, label) { promise.resolve(it) }
     }
     AsyncFunction("openApp") { pkg: String -> Installer.open(context, pkg) }
+    // Another app's launcher icon (PNG, base64), for the Apps tab; null when it isn't installed.
+    AsyncFunction("appIcon") { pkg: String, px: Int -> AppIcons.png(context, pkg, px) }
+    // What fills the phone, by kind, with its space (StorageKinds.kt), for Files.
+    AsyncFunction("storageKinds") { StorageKinds.read(context) }
     AsyncFunction("appLogs") { pkg: String, lines: Int, crashes: Boolean -> Installer.logs(context, pkg, lines, crashes) }
     Function("packageName") { context.packageName }
 

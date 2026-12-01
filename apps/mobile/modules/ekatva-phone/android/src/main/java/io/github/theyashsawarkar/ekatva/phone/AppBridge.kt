@@ -103,6 +103,8 @@ object AppBridge {
         "id" to o.optString("id"),
         "name" to o.optString("name"),
         "state" to o.optString("state"),
+        // When it was decided (ms; 0 for one decided before this was kept).
+        "at" to o.optLong("at", 0L).toDouble(),
       )
     }
 
@@ -111,6 +113,7 @@ object AppBridge {
     val o = JSONObject()
       .put("cert", cert).put("id", id).put("name", name)
       .put("state", if (allow) "allowed" else "denied")
+      .put("at", System.currentTimeMillis())
     prefs(context).edit().putString(pkg, o.toString()).apply()
     hellos[pkg]?.let { hello(context, pkg, it) }
   }

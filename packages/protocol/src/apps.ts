@@ -139,6 +139,8 @@ export const AppInfo = z.object({
   granted: z.boolean(),
   methods: z.array(AppMethod),
   events: z.array(AppMethod),
+  /** Its icon (a PNG, base64), when the laptop has one: the phone shows it. */
+  icon: z.string().nullable().optional(),
 });
 export type AppInfo = z.infer<typeof AppInfo>;
 

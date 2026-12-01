@@ -7,8 +7,8 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, extname, join } from "node:path";
 import { home } from "../paths.js";
 
 const PX = 96;
@@ -120,6 +120,60 @@ function resolve(name: string): string | null {
   const n = name.replace(/^file:\/\//, "");
   if (n.startsWith("/")) return existsSync(n) ? n : null;
   return iconIndex().get(n)?.path ?? iconIndex().get(n.toLowerCase())?.path ?? null;
+}
+
+/**
+ * A Vayu tool's own logo (`assets/logo.svg` in its repo), found from its
+ * program (a path, or a command whose first path is the program): in the
+ * program's folder or one above it (up to four), following a symlink to where
+ * it really lives. As a PNG, or null.
+ */
+/** Programs that run others: the logo is the script's, not theirs. */
+const INTERPRETER = /^(python[\d.]*|node|bun|deno|bash|sh|zsh|env|ruby|perl|uv|uvx|npx|pnpm)$/;
+
+export function repoLogo(program: string | null | undefined): string | null {
+  if (!program) return null;
+  const id = `repo|${program}`;
+  if (cache.has(id)) return cache.get(id)?.png ?? null;
+  let png: string | null = null;
+  try {
+    // A command ("/usr/bin/python3 -I ~/.local/bin/nada bridge"): each word that
+    // is a path, in turn, past the interpreters (their folder has no logo) and
+    // words cut short ("…"): the first whose folder, or one above it, has one.
+    const words = program
+      .split(/\s+/)
+      .map((w) => w.replace(/^["']|["']$/g, ""))
+      .filter((w) => w.includes("/") && !w.includes("…") && !INTERPRETER.test(basename(w)));
+    for (const word of words) {
+      if (png) break;
+      const file = word.startsWith("~/") ? join(home(), word.slice(2)) : word;
+      let dir: string;
+      try {
+        dir = dirname(realpathSync(file));
+      } catch {
+        continue;
+      }
+      for (let i = 0; i < 5 && !png; i++) {
+        for (const f of ["assets/logo.svg", "assets/logo.png"]) {
+          const path = join(dir, f);
+          if (existsSync(path)) {
+            png = toPng(path);
+            if (png) break;
+          }
+        }
+        const up = dirname(dir);
+        if (up === dir) break;
+        dir = up;
+      }
+    }
+  } catch {
+    png = null;
+  }
+  cache.set(
+    id,
+    png ? { key: createHash("sha256").update(program).digest("hex").slice(0, 16), png } : null,
+  );
+  return png;
 }
 
 /** The app's icon: a key (stable per icon file) and its PNG, or null. */

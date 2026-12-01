@@ -3,7 +3,7 @@
  * else talks to it over its local socket.
  */
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, rmSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
@@ -24,6 +24,7 @@ import { LINK_SOCKET, LINK_UNIT } from "./link.js";
 import { LINK_APP, stageLink } from "./linkStage.js";
 import { activatedFd, forgetActivation } from "./mcpSocket.js";
 import { dirs, mcpSocketPath, socketPath } from "./paths.js";
+import { sangamAsk } from "./sangamAsk.js";
 import { callFor } from "./services/calls.js";
 import { run } from "./services/system.js";
 
@@ -48,8 +49,10 @@ const HELP = `ekatva ${VERSION}: your phone and your laptop as one device
   ekatva phone appearance [light|dark]
                                   the same for the connected phone
   ekatva phone install APK [--from NAME]
-                                  install (or update) an app on the phone: a new one asks
-                                  you there, an update of one ekatva installed doesn't
+                                  put it on the app shelf, then the phone downloads and
+                                  installs it: a new app asks you there, an update doesn't
+  ekatva shelf [list] | add APK | rm ID
+                                  the app shelf: builds for the phone to install
   ekatva phone apps               the apps installed through ekatva
   ekatva phone open|uninstall PACKAGE
                                   open one, or uninstall it (you confirm on the phone)
@@ -392,6 +395,12 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
 
+  // sangam hands a merge request to the phone (and waits for whichever answers first).
+  if (cmd === "sangam-ask") {
+    process.exitCode = await sangamAsk(rest[0]);
+    return;
+  }
+
   if (cmd === "link" && rest[0] === "stage") {
     const dir = rest[1] ?? join(dirs.state(), "link-stage");
     const notes = await stageLink(dir, loadConfig(), dirs.state(), (m) => console.error(m));
@@ -404,7 +413,13 @@ async function main(argv: string[]): Promise<void> {
 
   // Installing or uninstalling on the phone waits for your answer there (Android asks).
   const waits = cmd === "phone" && (rest[0] === "install" || rest[0] === "uninstall");
-  const { api, close } = client(waits ? 11 * 60_000 : 15_000);
+  // An install also sends the APK first, which over a slow tunnel takes a
+  // while: allow for 16 KB/s on top of the time to answer on the phone.
+  const apkBytes =
+    cmd === "phone" && rest[0] === "install" && rest[1] && existsSync(resolve(rest[1]))
+      ? statSync(resolve(rest[1])).size
+      : 0;
+  const { api, close } = client(waits ? 11 * 60_000 + Math.ceil(apkBytes / 16) : 15_000);
   const flag = (name: string) => {
     const i = rest.indexOf(name);
     return i >= 0 ? rest.splice(i, 2)[1] : undefined;
@@ -531,10 +546,10 @@ async function main(argv: string[]): Promise<void> {
             label: string;
             versionName: string;
             message: string | null;
-            apk: { package: string };
+            item: { package: string };
           };
           const line: Record<string, string> = {
-            installed: `installed ${r.label} ${r.versionName} (${r.apk.package})`,
+            installed: `installed ${r.label} ${r.versionName} (${r.item.package})`,
             updated: `updated ${r.label} to ${r.versionName}`,
             reinstalled: `reinstalled ${r.label} ${r.versionName}`,
             cancelled: `${r.label}: you said no on the phone`,
@@ -612,6 +627,28 @@ async function main(argv: string[]): Promise<void> {
         };
         process.stdout.write(`phone: ${a.mode}${a.settable ? "" : ` (can't switch: ${a.why})`}
 `);
+        break;
+      }
+      case "shelf": {
+        // The app shelf: builds for the phone (`ekatva phone install` puts one there and installs it).
+        const sub = rest[0];
+        if (sub === "add" && rest[1]) {
+          const r = await api.admin.shelf.add.mutate({
+            path: resolve(rest[1]),
+            from: flag("--from") ?? null,
+          });
+          process.stdout.write(`on the shelf: ${r.label} ${r.versionName} (${r.id})\n`);
+        } else if (sub === "rm" && rest[1]) {
+          await api.admin.shelf.remove.mutate({ id: rest[1] });
+          process.stdout.write(`took ${rest[1]} off the shelf\n`);
+        } else if (!sub || sub === "list") {
+          const list = await api.admin.shelf.list.query();
+          if (!list.length) process.stdout.write("The app shelf is empty.\n");
+          for (const it of list)
+            process.stdout.write(
+              `${it.label.padEnd(22)} ${it.versionName.padEnd(10)} ${(it.size / 1048576).toFixed(1).padStart(6)} MB  ${it.id.padEnd(40)} ${when(it.at)} · ${it.from}\n`,
+            );
+        } else fail("usage: ekatva shelf [list] | add APK [--from NAME] | rm ID");
         break;
       }
       case "jyoti": {

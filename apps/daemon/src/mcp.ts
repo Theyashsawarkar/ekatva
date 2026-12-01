@@ -290,9 +290,15 @@ export function mcpServer(
   // Apps on the phone: install what you just built, follow it, read its logs.
   tool(
     "phone_install",
-    "Install an APK file from this laptop on the user's phone (it's sent over ekatva's encrypted link, from any network). A new app asks the user on the phone (Android's own dialog: the call waits for the answer); an update of an app ekatva installed goes in by itself. Refuses a downgrade or an APK signed by another key than the installed one, and says why. Needs the phone.install permission.",
+    "Install an APK you built on the user's phone. It goes on ekatva's app shelf on this laptop first, then the phone downloads it over ekatva's encrypted link (from any network, its progress shown on the phone) and installs it. A new app asks the user on the phone (Android's own dialog: the call waits for the answer); an update of an app ekatva installed goes in by itself. Refuses a downgrade or an APK signed by another key than the installed one, and says why. If no phone is connected, the build stays on the shelf for the user to install from the phone's Apps page. Needs the phone.install permission.",
     { path: z.string().describe("absolute path of the .apk on this laptop") },
     async ({ path }) => json(await api.admin.installApk.mutate({ key: null, path, from: agent })),
+  );
+  tool(
+    "app_shelf",
+    "The builds on ekatva's app shelf on this laptop (what agents published for the phone): name, version, size, who put it there and when.",
+    {},
+    async () => json(await api.admin.shelf.list.query()),
   );
   tool(
     "phone_apps",

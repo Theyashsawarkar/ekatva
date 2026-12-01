@@ -15,6 +15,7 @@ import type {
   Sms,
   Undo,
 } from "@ekatva/protocol";
+import { heldText, undoHeld } from "@ekatva/protocol";
 import { TRPCError } from "@trpc/server";
 import type { PhoneFiles } from "./files";
 
@@ -99,11 +100,11 @@ export function phoneServices(
     const d = u.data as Record<string, unknown>;
     if (u.kind === "clipboard.set") {
       const before = await device.clipboardGet();
-      await device.clipboardSet(String(d.text ?? ""));
+      await device.clipboardSet(heldText(d));
       return {
         value: null,
         summary: "Put the phone's clipboard back",
-        undo: { kind: "clipboard.set", data: { text: before } },
+        undo: { kind: "clipboard.set", data: { ref: undoHeld.put(before) } },
       };
     }
     if (u.kind === "appearance.set") return setAppearance(d.mode === "light" ? "light" : "dark");
@@ -121,10 +122,7 @@ export function phoneServices(
 
   const noPackages: PhoneServices["packages"] = {
     list: async () => [],
-    begin: async () => notYet("Installing apps"),
-    put: async () => notYet("Installing apps"),
-    finish: async () => notYet("Installing apps"),
-    install: async () => notYet("Installing apps"),
+    fetch: async () => notYet("Installing apps"),
     uninstall: async () => notYet("Uninstalling apps"),
     open: async () => notYet("Opening apps"),
     logs: async () => notYet("Reading apps' logs"),
@@ -212,7 +210,7 @@ export function phoneServices(
         return {
           value: null,
           summary: `Set the phone's clipboard (${text.length} characters)`,
-          undo: { kind: "clipboard.set", data: { text: before } },
+          undo: { kind: "clipboard.set", data: { ref: undoHeld.put(before) } },
         };
       },
     },

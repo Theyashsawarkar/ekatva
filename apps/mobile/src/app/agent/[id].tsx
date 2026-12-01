@@ -22,6 +22,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { hasOlder, type Row, rows, talkOnly } from "../../core/agent-feed";
 import { cached } from "../../core/unchanged";
 import { Blocks, stateOf } from "../../ui/agent-blocks";
+import { AttachmentChips, AttachSheet, useAttachments } from "../../ui/agents/attachments";
 import { nameOf, Spin } from "../../ui/agents/parts";
 import { QuestionDock } from "../../ui/agents/question-dock";
 import { RenameSheet } from "../../ui/agents/rename";
@@ -67,6 +68,7 @@ export default function Agent() {
   const chat = useRef<FlatList<Row>>(null);
   const [up, setUp] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [attaching, setAttaching] = useState(false);
   // The conversation comes back whole only when it changed.
   const [talk] = useState(() => cached<AgentTranscript>());
   const convo = usePoll(
@@ -111,20 +113,26 @@ export default function Agent() {
     }
   };
 
+  const files = useAttachments(client);
   const send = (now = false) => {
-    if (!reply.trim() || !client) return;
+    if ((!reply.trim() && !files.paths.length) || files.busy || !client) return;
     setSending(true);
     if (now) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    void act(() => client.agents.reply.mutate({ id, text: reply, now })).then((ok) => {
-      if (ok) setReply("");
-      setSending(false);
-      atBottom.current = true;
-      chat.current?.scrollToOffset({ offset: 0, animated: true });
-    });
+    void act(() => client.agents.reply.mutate({ id, text: reply, now, files: files.paths })).then(
+      (ok) => {
+        if (ok) {
+          setReply("");
+          files.clear();
+        }
+        setSending(false);
+        atBottom.current = true;
+        chat.current?.scrollToOffset({ offset: 0, animated: true });
+      },
+    );
   };
 
   const working = a?.state === "working";
-  const canSend = !!reply.trim() && !!client && !sending;
+  const canSend = (!!reply.trim() || files.paths.length > 0) && !files.busy && !!client && !sending;
 
   const queued = rich ? (feed.feed?.queued ?? []) : [];
   const rename = (name: string) =>
@@ -406,7 +414,7 @@ export default function Agent() {
             >
               <LinearGradient
                 pointerEvents="none"
-                colors={["rgba(0,0,0,0)", k.ink]}
+                colors={[`${k.ink}00`, k.ink]}
                 style={{ position: "absolute", left: 0, right: 0, top: -28, height: 38 }}
               />
               {/* What waits for it: it can be told to take it now. */}
@@ -419,7 +427,7 @@ export default function Agent() {
                     borderRadius: 18,
                     borderWidth: 1,
                     borderColor: `${k.amber}73`,
-                    backgroundColor: "#2b2228",
+                    backgroundColor: k.plum,
                     paddingVertical: 10,
                     paddingLeft: 14,
                     paddingRight: 10,
@@ -472,6 +480,7 @@ export default function Agent() {
                   ))}
                 </View>
               ) : null}
+              <AttachmentChips list={files.list} onRemove={files.remove} />
               <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-end" }}>
                 <TextInput
                   value={reply}
@@ -495,6 +504,21 @@ export default function Agent() {
                     textAlignVertical: "top",
                   }}
                 />
+                <Pressable
+                  onPress={() => setAttaching(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Attach a photo or files for ${who}`}
+                  style={({ pressed }) => [
+                    round,
+                    {
+                      borderWidth: 1,
+                      borderColor: k.line2,
+                      backgroundColor: pressed ? k.lift : "transparent",
+                    },
+                  ]}
+                >
+                  <Icon name="attach" size={20} color={k.text} />
+                </Pressable>
                 {working ? (
                   <Pressable
                     onPress={() =>
@@ -533,6 +557,9 @@ export default function Agent() {
           </>
         )}
       </KeyboardAvoidingView>
+      {attaching ? (
+        <AttachSheet onPick={(from) => void files.pick(from)} onClose={() => setAttaching(false)} />
+      ) : null}
       {renaming && a ? (
         <RenameSheet name={nameOf(a)} onSave={rename} onClose={() => setRenaming(false)} />
       ) : null}

@@ -18,12 +18,13 @@ import { LevelTile } from "../../ui/home/level-tile";
 import { LinkWait } from "../../ui/home/link-wait";
 import { MediaTile } from "../../ui/home/media-tile";
 import { AsksRow, Tools } from "../../ui/home/parts";
+import { PowerRow } from "../../ui/home/power-row";
 import { useAppearance } from "../../ui/home/use-appearance";
 import { Icon } from "../../ui/icon";
 import { Btn, Glyph, Page, Panel, Pill, Txt, toast } from "../../ui/lac";
 import { LaptopBell } from "../../ui/notes/bell";
 import { usePermissions } from "../../ui/permissions";
-import { rootSub, rootTitle } from "../../ui/root-words";
+import { askPower } from "../../ui/power";
 import { useApp, useLaptop, useLink, usePoll, useWatch, watchOf } from "../../ui/state";
 import { k } from "../../ui/theme";
 
@@ -73,12 +74,6 @@ function LaptopHome() {
     [client],
   );
   // Root requests: only when this phone may answer them (else quietly nothing).
-  const roots = useWatch(
-    "root.pending",
-    () => client?.root.pending.query().catch(() => []) ?? null,
-    watchOf(client?.root.watch.subscribe),
-    [client],
-  );
 
   // The permissions ekatva needs and Android hasn't granted yet: a reminder until they are.
   const { perms } = usePermissions();
@@ -89,14 +84,6 @@ function LaptopHome() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new reading clears what was set by hand
   useEffect(() => setLevel(null), [jyoti.data?.level]);
 
-  const root = roots.data?.[0] ?? null;
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!root) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [root]);
-
   const name = laptop?.name ?? "ekatva";
   const [grid, setGrid] = useState(0);
   const col = grid ? (grid - GAP) / 2 : "48%";
@@ -104,20 +91,15 @@ function LaptopHome() {
     <View
       style={{
         flexDirection: "row",
-        alignItems: "flex-end",
+        alignItems: "center",
         justifyContent: "space-between",
-        marginTop: 6,
-        marginBottom: 12,
+        marginBottom: 4,
       }}
     >
-      <View>
-        <Txt display w="700" size={32} style={{ letterSpacing: -0.64, lineHeight: 34 }}>
-          {name}
-        </Txt>
-        <Txt deva size={18} color={k.brass}>
-          एकत्व
-        </Txt>
-      </View>
+      {/* Just the laptop's name (the user's choice, 2026-12-01). */}
+      <Txt display w="700" size={32} style={{ letterSpacing: -0.64, lineHeight: 34 }}>
+        {name}
+      </Txt>
       <LaptopBell client={client ?? null} />
     </View>
   );
@@ -198,15 +180,6 @@ function LaptopHome() {
           sub={needed.map((p) => p.title).join(", ")}
           action="Allow"
           onPress={() => router.push("/permissions")}
-        />
-      ) : null}
-      {root ? (
-        <AsksRow
-          tone="rose"
-          title={rootTitle(root)}
-          sub={rootSub(root, now, laptop?.name ?? "the laptop")}
-          action={root.state === "running" ? "Watch" : "Review"}
-          onPress={() => router.push({ pathname: "/root/[id]", params: { id: root.id } })}
         />
       ) : null}
       {ask ? (
@@ -311,22 +284,24 @@ function LaptopHome() {
                 icon: "lock",
                 label: locking ? "Locking…" : "Lock",
                 disabled: !client || locking,
-                onPress: () => {
-                  if (!client || locking) return;
-                  setLocking(true);
-                  void client.power.lock
-                    .mutate()
-                    .then(
-                      () => {
-                        // Shown at once; the next status agrees.
-                        setLockGuess(true);
-                        toast(`Locked ${name}`);
-                        status.reload();
-                      },
-                      (e: unknown) => toast(errorText(e)),
-                    )
-                    .finally(() => setLocking(false));
-                },
+                // Your fingerprint first, as for Sleep, Restart and Power off.
+                onPress: () =>
+                  void confirm(`Lock ${name}?`).then((ok) => {
+                    if (!ok || !client || locking) return;
+                    setLocking(true);
+                    void client.power.lock
+                      .mutate()
+                      .then(
+                        () => {
+                          // Shown at once; the next status agrees.
+                          setLockGuess(true);
+                          toast(`Locked ${name}`);
+                          status.reload();
+                        },
+                        (e: unknown) => toast(errorText(e)),
+                      )
+                      .finally(() => setLocking(false));
+                  }),
               },
           {
             icon: "moon",
@@ -352,6 +327,11 @@ function LaptopHome() {
               }),
           },
         ]}
+      />
+      <PowerRow
+        disabled={!session || link.status !== "online"}
+        onRestart={() => askPower(session, confirm, name, "reboot")}
+        onPowerOff={() => askPower(session, confirm, name, "poweroff")}
       />
     </Page>
   );

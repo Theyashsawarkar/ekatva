@@ -133,7 +133,10 @@ export function LinkWait() {
       {offline ? (
         <View style={{ alignSelf: "stretch", marginTop: 22 }}>
           <Btn label="Try now" kind="solid" onPress={() => session?.link.wake()} />
-          <Btn label="Read what's kept on this phone" onPress={() => router.push("/log")} />
+          <Btn
+            label="Read what's kept on this phone"
+            onPress={() => router.push({ pathname: "/history", params: { show: "log" } })}
+          />
         </View>
       ) : null}
     </View>

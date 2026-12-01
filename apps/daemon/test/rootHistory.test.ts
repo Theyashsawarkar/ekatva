@@ -16,6 +16,7 @@ describe("root requests' history", () => {
       () => undefined,
       answers,
       log,
+      () => null,
     );
     await bridge.listen();
     // A window asks; the phone denies it.
@@ -80,6 +81,7 @@ describe("root requests' history", () => {
       () => undefined,
       answers,
       log,
+      () => null,
     );
     expect((await again.history())[0]?.where).toBe("phone");
     expect(

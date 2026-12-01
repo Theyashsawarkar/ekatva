@@ -44,6 +44,15 @@ desktop. To hide something, you'd have to rewrite both devices.
 - Laptop: `~/.local/state/ekatva/journal/` (0600, only you can read it).
 - Phone: the app's private storage, encrypted with a keystore key.
 
+In Settings → History → Action log, a menu beside the search picks whose log
+(the laptop's, read from it, or this phone's). Search (any words, any order)
+and the filters (undoable, failed, undone) go over the **whole** log, not just
+the newest page.
+
+Reads are written too, every time for what can change (the clipboard,
+messages, calls, files); a read a screen repeats while it's open (the root
+requests' history, an agent's chat) once every 10 minutes per device and agent.
+
 ## No secrets in it
 
 Passwords, tokens, PINs and cookies become `[redacted]`. File contents, typed

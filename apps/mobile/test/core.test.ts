@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { PhoneFiles } from "../src/core/files";
 import { MemoryKV } from "../src/core/kv";
+import { PHONE_ALL } from "../src/core/laptops";
 import { LinkManager } from "../src/core/link";
 import { MemoryLines } from "../src/core/logStore";
 import type { DeviceApi } from "../src/core/services";
@@ -227,6 +228,8 @@ describe("phone and laptop, end to end", () => {
         now: Date.now,
       },
       log: () => undefined,
+      // The test's own socket plays dvarapala's window.
+      trustWindow: () => null,
     });
     await daemon.start();
     ws = createWSClient({
@@ -260,9 +263,14 @@ describe("phone and laptop, end to end", () => {
       });
     });
     let shown: string[] = [];
-    const pairing = phone.link.pair(uri, (e) => {
-      shown = e;
-    });
+    const pairing = phone.link.pair(
+      uri,
+      (e) => {
+        shown = e;
+      },
+      // You allow it everything on the phone, when pairing.
+      async () => [...PHONE_ALL],
+    );
     const req = await pending;
     await local.admin.pair.confirm.mutate({ id: req.id, accept: true, grants: [] });
     const laptop = await pairing;

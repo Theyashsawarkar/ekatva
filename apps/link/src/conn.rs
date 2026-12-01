@@ -3,7 +3,8 @@
 //! pairing code waiting for a yes on the desktop), the welcome, and then each
 //! message to where it goes: the session's ports, or the link's own API.
 
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
+use std::time::Duration;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 
@@ -13,19 +14,46 @@ use crate::api;
 use crate::channel::{self, CONTROL, Incoming, PORT_LINK, Receiver, Sender, close};
 use crate::crypto::{b64u, sas};
 use crate::hub::{Conn, Decision, Hub, PAIR_TTL, log, now_ms};
+use crate::limits::Ticket;
 use crate::ws::{Accepted, Writer};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub fn serve(hub: Arc<Hub>, stream: TcpStream) {
+/// The whole of the HTTP upgrade and the handshake must end in this (each
+/// read has its own 15 s timeout, which a byte every 14 s would dodge).
+const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(20);
+
+pub fn serve(hub: Arc<Hub>, stream: TcpStream, mut ticket: Ticket) {
     let peer = stream.peer_addr().map(|a| a.ip().to_string()).unwrap_or_else(|_| "?".into());
+    // A watchdog ends the socket at the deadline, unless told it's done
+    // (the sender dropped: at the end of the handshake, or of serve()).
+    let (done, wait) = mpsc::channel::<()>();
+    if let Ok(s) = stream.try_clone() {
+        std::thread::spawn(move || {
+            if let Err(mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(HANDSHAKE_DEADLINE) {
+                let _ = s.shutdown(Shutdown::Both);
+            }
+        });
+    }
+    let loopback = peer == "127.0.0.1" || peer == "::1" || peer == "::ffff:127.0.0.1";
+    // A network peer that never gets to /link (stalled, or asking for
+    // anything else) counts as one that gave up: a flood of them shuts it out.
+    let gave_up_early = |hub: &Hub| {
+        if !loopback {
+            hub.limits.gave_up(&peer);
+        }
+    };
     let (accepted, writer) = match channel::accept(stream, "ekatva") {
         Ok(x) => x,
-        Err(_) => return,
+        Err(_) => {
+            gave_up_early(&hub);
+            return;
+        }
     };
     let (headers, mut reader, writer) = match (accepted, writer) {
         (Accepted::Link { headers, reader }, Some(w)) => (headers, reader, w),
         (Accepted::NotFound(what), _) => {
+            gave_up_early(&hub);
             log(&format!("turned away {what} from {peer}: phones connect at /link"));
             return;
         }
@@ -34,8 +62,7 @@ pub fn serve(hub: Arc<Hub>, stream: TcpStream) {
     let ws = Arc::new(Writer::new(writer));
     // Only a tunnel on this laptop may say who it forwards for: from the
     // network, a header is anyone's to write (and would dodge the rate limit).
-    let local = peer == "127.0.0.1" || peer == "::1" || peer == "::ffff:127.0.0.1";
-    let forwarded = if local {
+    let forwarded = if loopback {
         headers.get("cf-connecting-ip").or_else(|| headers.get("x-forwarded-for")).cloned()
     } else {
         None
@@ -46,10 +73,26 @@ pub fn serve(hub: Arc<Hub>, stream: TcpStream) {
         ws.close(close::SHUT_OUT, "too many attempts; try again later");
         return;
     }
+    if !ticket.for_ip(&ip) {
+        ws.close(close::SHUT_OUT, "too many connections at once; try again later");
+        return;
+    }
 
-    let hello = json!({"v": 1, "name": hub.cfg.name, "info": {"version": VERSION}});
+    // Before the phone has proved it's paired (message 2 of the handshake,
+    // readable by anyone who starts one), nothing about this laptop: no name,
+    // no version. The name comes in the welcome, once it's known who asks.
+    let hello = json!({"v": 1, "name": ""});
     let hs = match channel::handshake(&mut reader, &ws, &hub.me.secret, &hello) {
         Ok(h) => h,
+        // A phone on a weak network that didn't finish in time, or went away:
+        // not an attempt to get in, so it doesn't count toward the shut-out (a
+        // flaky mobile link used to lock the phone out for minutes, 2026-12-01).
+        Err(e) if gave_up(&e) => {
+            hub.limits.gave_up(&ip);
+            log(&format!("a connection from {ip} didn't finish its handshake ({}): {e}", kind_of(&e)));
+            ws.close(close::PROTOCOL, "handshake didn't finish");
+            return;
+        }
         Err(e) => {
             hub.failed(&ip);
             log(&format!("refused a connection from {ip}: {e}"));
@@ -57,6 +100,10 @@ pub fn serve(hub: Arc<Hub>, stream: TcpStream) {
             return;
         }
     };
+    // The handshake is done: off the deadline and the cap (a pairing may
+    // still wait up to PAIR_TTL for a yes on the desktop).
+    drop(done);
+    drop(ticket);
     let key = b64u(&hs.remote);
     let noise = Arc::new(hs.transport);
     let sender = Arc::new(Sender::new(ws.clone(), noise.clone()));
@@ -140,6 +187,7 @@ fn confirm(hub: &Hub, key: &str, name: &str, sas: Vec<String>, info: Map<String,
         Ok(Decision::Yes(welcome)) => {
             let mut w = welcome;
             w["session"] = json!(true);
+            w["name"] = json!(hub.cfg.name);
             Ok(w)
         }
         Ok(Decision::No(reason)) => Err(reason),
@@ -156,5 +204,34 @@ pub fn keepalive(hub: Arc<Hub>) {
     loop {
         std::thread::sleep(crate::hub::KEEPALIVE);
         hub.keepalive();
+    }
+}
+
+/** The other side ran out of time or went away (not a bad handshake). */
+fn gave_up(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(e.kind(), WouldBlock | TimedOut | UnexpectedEof | ConnectionReset | ConnectionAborted | BrokenPipe)
+}
+
+fn kind_of(e: &std::io::Error) -> &'static str {
+    use std::io::ErrorKind::*;
+    match e.kind() {
+        WouldBlock | TimedOut => "too slow",
+        _ => "it went away",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gave_up;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn a_slow_or_gone_phone_isnt_a_failed_attempt() {
+        for k in [ErrorKind::WouldBlock, ErrorKind::TimedOut, ErrorKind::UnexpectedEof, ErrorKind::ConnectionReset] {
+            assert!(gave_up(&Error::from(k)), "{k:?} should not count");
+        }
+        // A broken handshake (wrong key, garbage) still counts.
+        assert!(!gave_up(&Error::new(ErrorKind::InvalidData, "decrypt error")));
     }
 }

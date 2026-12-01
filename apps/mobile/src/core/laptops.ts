@@ -31,9 +31,20 @@ const KEY = "ekatva.laptops";
 export const tunnelOf = (l: LaptopRecord): string | null =>
   l.custom ? `wss://${l.custom}` : l.url;
 
-/** What a newly paired laptop may do on the phone: everything on this side. */
-export const PHONE_DEFAULT: Capability[] = (Object.keys(CAPABILITIES) as Capability[]).filter(
+/** Everything a laptop may be allowed to do on the phone. */
+export const PHONE_ALL: Capability[] = (Object.keys(CAPABILITIES) as Capability[]).filter(
   (c) => CAPABILITIES[c].side === "phone",
+);
+
+/**
+ * What a newly paired laptop may do on the phone unless you allow more when
+ * pairing (2026-12-01, the pentest: a laptop you were tricked into pairing
+ * must not read your messages at once): the low-risk things only. Messages,
+ * calls, files, notifications, the clipboard, installing apps and the apps'
+ * logs are yours to switch on, then or later (Settings → Permissions).
+ */
+export const PHONE_DEFAULT: Capability[] = PHONE_ALL.filter(
+  (c) => CAPABILITIES[c].risk === "low" || c === "phone.share" || c === "phone.journal",
 );
 
 export class Laptops {

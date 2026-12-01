@@ -18,7 +18,9 @@ Approve it with **the laptop's password** (your sudo password there), typed on
 the phone. It goes end to end into that prompt, and nowhere else: sudo on the
 laptop checks it, it's never logged (the action log shows `[redacted]`) and
 never stored. The phone's fingerprint opens ekatva; it never stands in for the
-laptop's password.
+laptop's password. Approving only commands **as you** needs no password, but
+still your fingerprint. Once answered the sheet goes; the run's end (done,
+failed, or stopped early) comes as a notification.
 
 This is the **root** capability: off unless you grant it, per phone, and every
 use takes the laptop's password.

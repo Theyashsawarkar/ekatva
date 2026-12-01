@@ -6,7 +6,7 @@ import { LaptopPasswords } from "../../core/vault";
 import { vaultBox } from "../../platform";
 import { errorText } from "../../ui/errors";
 import { Icon, type IconName } from "../../ui/icon";
-import { Btn, Glyph, Sheet, Toggle, Txt } from "../../ui/lac";
+import { Btn, Glyph, Sheet, Toggle, Txt, toast } from "../../ui/lac";
 import { Outcome } from "../../ui/root-outcome";
 import { useApp, useLaptop, useLink, usePoll, useWatch, watchOf } from "../../ui/state";
 import { font, k } from "../../ui/theme";
@@ -29,15 +29,16 @@ const clock = (ms: number) => {
  * The commands come in two groups, as root (from /, needs the laptop's
  * password) and as you (in their folder, a tap). Approving root sends the
  * laptop's password, kept behind the fingerprint (the same one Unlock keeps;
- * a refused one is forgotten at once and never tried again) or typed. The
- * window checks it with sudo and runs only what's ticked, as if typed there;
- * ekatva never runs anything as root. While someone answers on the laptop,
- * this screen locks and says so; then it follows the run, command by command,
- * whoever answered, and ends with how it went.
+ * a refused one is forgotten at once and never tried again) or typed;
+ * approving only commands as you asks for the fingerprint too. The window
+ * checks it with sudo and runs only what's ticked, as if typed there; ekatva
+ * never runs anything as root. While someone answers on the laptop, this
+ * screen locks and says so. Once answered (here or there) it closes: the run
+ * goes on in the background, and its end comes as a notification.
  */
 export default function Root() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { session } = useApp();
+  const { session, confirm } = useApp();
   const laptop = useLaptop();
   const link = useLink();
   const client = link.status === "online" ? session?.link.client : null;
@@ -100,6 +101,22 @@ export default function Root() {
 
   const name = laptop?.name ?? "the laptop";
 
+  // Answered (here or on the laptop) or ended: the sheet goes at once
+  // (2026-12-01, the user's choice). The commands run on in the background;
+  // how they went comes as a notification, and stays in the requests you've
+  // answered. A wrong password keeps it, to type again.
+  const closed = useRef(false);
+  useEffect(() => {
+    if (closed.current || !seen) return;
+    const running = r?.state === "running";
+    if (!running && !ended) return;
+    closed.current = true;
+    if (running)
+      toast(r?.by === "laptop" ? `Answered on ${name}` : `Approved · running on ${name}`);
+    if (router.canGoBack()) router.back();
+    else router.replace("/");
+  }, [r?.state, r?.by, ended, seen, name]);
+
   if (ended)
     return (
       <Sheet>
@@ -115,7 +132,7 @@ export default function Root() {
             </Txt>
           </View>
         )}
-        <Btn label="Requests you've answered" onPress={() => router.replace("/root-history")} />
+        <Btn label="Requests you've answered" onPress={() => router.replace("/history")} />
       </Sheet>
     );
 
@@ -146,13 +163,20 @@ export default function Root() {
     } catch (e) {
       setError(errorText(e));
       sent.current = null;
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
 
   const run = async () => {
     if (!rootTicked) {
+      // Commands as you need no password, but still the fingerprint: they
+      // run with all your rights.
+      if (
+        !(await confirm(
+          `Run ${ticked.length === 1 ? "this command" : `${ticked.length} commands`} as you?`,
+        ))
+      )
+        return;
       sent.current = { saved: false, typed: null };
       return respond(true, null);
     }

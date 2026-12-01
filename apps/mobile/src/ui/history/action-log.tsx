@@ -1,14 +1,22 @@
-import { type Entry, type JournalStore, type Problem, verify } from "@ekatva/protocol";
+import {
+  type Entry,
+  type JournalStore,
+  type LogStatus,
+  type Problem,
+  searchLog,
+  verify,
+} from "@ekatva/protocol";
 import { memo, useEffect, useMemo, useState } from "react";
 import { FlatList, View } from "react-native";
-import { errorText } from "../../ui/errors";
-import { Seg } from "../../ui/files/seg";
-import { Icon } from "../../ui/icon";
-import { l, Navbar, Page, Panel, Pill, Txt } from "../../ui/lac";
-import { useApp, useLaptop, useLink } from "../../ui/state";
-import { k } from "../../ui/theme";
+import { errorText } from "../errors";
+import { Icon } from "../icon";
+import { l, Panel, Pill, Txt } from "../lac";
+import { useApp, useLaptop, useLink } from "../state";
+import { k } from "../theme";
+import { Chips, Dropdown, matchesAll, type Order, SearchSort } from "./tools";
 
 type Side = "laptop" | "phone";
+type Status = LogStatus;
 
 /** How many of the newest entries are shown (and kept on screen). */
 const SHOWN = 300;
@@ -39,13 +47,18 @@ async function check(key: string, store: JournalStore): Promise<Problem | null> 
  * (the phone's journal says so), never re-reading it all. The laptop's log is read
  * from the laptop, a page at a time: the phone keeps no copy of it.
  */
-function useLog(side: Side, laptopKey: string | undefined) {
+function useLog(side: Side, laptopKey: string | undefined, online: boolean) {
   const { session } = useApp();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [problem, setProblem] = useState<Problem | null>(null);
+  const [state, setState] = useState<"loading" | "ready" | "offline">("loading");
   const [tick, setTick] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: tick reloads it (after an undo)
   useEffect(() => {
+    // Another side (or the laptop gone): nothing of the last one stays on screen.
+    setEntries([]);
+    setProblem(null);
+    setState("loading");
     if (!session) return;
     let live = true;
     let stop: (() => void) | null = null;
@@ -54,16 +67,22 @@ function useLog(side: Side, laptopKey: string | undefined) {
       if (side === "laptop") {
         // The laptop keeps its own log: read the newest page from it, and again every
         // 10 seconds while this tab is open (nothing is copied to the phone).
-        const client = session.link.client;
+        if (!online) {
+          setState("offline");
+          return;
+        }
         const load = async () => {
-          const c = session.link.client ?? client;
+          const c = session.link.client;
           if (!c) return;
           const head = await c.journal.head.query();
           const page = await c.journal.since.query({
             after: Math.max(0, head.seq - SHOWN),
             limit: SHOWN,
           });
-          if (live) setEntries(page as Entry[]);
+          if (live) {
+            setEntries(page as Entry[]);
+            setState("ready");
+          }
         };
         await load().catch(() => undefined);
         const t = setInterval(() => void load().catch(() => undefined), 10_000);
@@ -76,6 +95,7 @@ function useLog(side: Side, laptopKey: string | undefined) {
       const tail = await store.since(Math.max(0, (last?.seq ?? 0) - SHOWN), SHOWN);
       if (!live) return;
       setEntries(tail);
+      setState("ready");
       setProblem(await check(key, store));
       const add = (fresh: Entry[]) => {
         if (!live || !fresh.length) return;
@@ -89,8 +109,49 @@ function useLog(side: Side, laptopKey: string | undefined) {
       live = false;
       stop?.();
     };
-  }, [session, side, laptopKey, tick]);
-  return { entries, problem, reload: () => setTick((n) => n + 1) };
+  }, [session, side, laptopKey, online, tick]);
+  return { entries, problem, state, reload: () => setTick((n) => n + 1) };
+}
+
+/**
+ * The whole log searched (a search or a filter on): the laptop searches its
+ * own (journal.search; an older laptop without it: null, the page is searched
+ * instead), this phone its journal. null while nothing is asked.
+ */
+function useSearch(
+  side: Side,
+  online: boolean,
+  q: { query: string; status: Status; order: Order },
+  tick: number,
+): Entry[] | null {
+  const { session } = useApp();
+  const [found, setFound] = useState<Entry[] | null>(null);
+  const active = q.query.trim() !== "" || q.status !== "all";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: tick searches again (after an undo)
+  useEffect(() => {
+    setFound(null);
+    if (!active || !session) return;
+    let live = true;
+    // A pause in typing first: not one search per letter.
+    const t = setTimeout(() => {
+      const ask = { query: q.query.trim(), status: q.status, order: q.order, limit: SHOWN };
+      const run =
+        side === "phone"
+          ? searchLog((a, l) => session.journal.store.since(a, l), ask)
+          : online && session.link.client
+            ? (session.link.client.journal.search.query(ask) as Promise<Entry[]>)
+            : Promise.reject(new Error("offline"));
+      run.then(
+        (r) => live && setFound(r),
+        () => live && setFound(null),
+      );
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [session, side, online, active, q.query, q.status, q.order, tick]);
+  return active ? found : null;
 }
 
 /** Undoes an entry of the laptop's log, from here. */
@@ -113,8 +174,11 @@ function when(iso: string): string {
     : d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
-/** Both action logs: what happened, who asked, and undo. */
-export default function Log() {
+/**
+ * Both action logs (the laptop's and this phone's): what happened, who asked,
+ * whether the chain is intact, and Undo. History's "Action log".
+ */
+export function ActionLog() {
   const app = useApp();
   const { session } = app;
   const link = useLink();
@@ -123,13 +187,32 @@ export default function Log() {
   const [note, setNote] = useState<string | null>(null);
   const laptop = useLaptop();
 
-  // The laptop's side is the verified copy kept on this phone: readable even offline.
-  const { entries, problem, reload } = useLog(side, laptop?.key);
+  // The laptop's log is read from the laptop (nothing of it is kept here): offline,
+  // it says so. This phone's is its own journal, checked link by link.
+  const { entries, problem, state, reload } = useLog(side, laptop?.key, !!client);
+  const [query, setQuery] = useState("");
+  const [order, setOrder] = useState<Order>("newest");
+  const [status, setStatus] = useState<Status>("all");
+  const [searchTick, setSearchTick] = useState(0);
+  const found = useSearch(side, !!client, { query, status, order }, searchTick);
   const undone = useMemo(
-    () => new Set(entries.filter((e) => e.undoes && e.ok).map((e) => e.undoes)),
-    [entries],
+    () =>
+      new Set([...entries, ...(found ?? [])].filter((e) => e.undoes && e.ok).map((e) => e.undoes)),
+    [entries, found],
   );
-  const rows = useMemo(() => [...entries].reverse(), [entries]);
+  const rows = useMemo(() => {
+    // The whole log searched (when it could be): as it came.
+    if (found) return found;
+    const out = entries.filter(
+      (e) =>
+        (status === "all" ||
+          (status === "undoable" && e.ok && !!e.undo && !e.undoes && !undone.has(e.seq)) ||
+          (status === "failed" && !e.ok) ||
+          (status === "undone" && undone.has(e.seq))) &&
+        matchesAll(query, `${e.summary} ${e.actor.name} #${e.seq}`),
+    );
+    return order === "newest" ? out.reverse() : out;
+  }, [found, entries, status, query, order, undone]);
 
   const undo = async (e: Entry) => {
     if (!(await app.confirm(`Undo: ${e.summary}?`))) return;
@@ -139,54 +222,85 @@ export default function Log() {
       (summary) => {
         setNote(summary);
         reload();
+        setSearchTick((n) => n + 1);
       },
       (err: unknown) => setNote(errorText(err)),
     );
   };
 
   const header = (
-    <>
-      <Navbar
-        back="Settings"
-        mid="Action log"
-        right={
-          entries.length ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <Icon name={problem ? "warn" : "check"} size={15} color={problem ? k.rose : k.sage} />
-              <Txt size={13} color={problem ? k.rose : k.sage}>
-                {problem ? `Broken at #${problem.seq}` : "Intact"}
-              </Txt>
-            </View>
-          ) : null
-        }
-      />
-      <Seg
-        value={side}
-        onChange={setSide}
+    <View style={{ gap: 10, marginBottom: 10 }}>
+      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+        <View style={{ flex: 1 }}>
+          <SearchSort
+            query={query}
+            setQuery={setQuery}
+            placeholder="Search the log"
+            order={order}
+            setOrder={setOrder}
+          />
+        </View>
+        <Dropdown
+          what="Whose log"
+          value={side}
+          onChange={setSide}
+          options={[
+            { value: "laptop", label: laptop?.name ?? "Laptop", icon: "laptop" },
+            { value: "phone", label: "This phone", icon: "phone" },
+          ]}
+        />
+      </View>
+      <Chips
+        value={status}
+        onChange={setStatus}
         options={[
-          { value: "laptop", label: laptop?.name ?? "Laptop" },
-          { value: "phone", label: "This phone" },
+          { value: "all", label: "All" },
+          { value: "undoable", label: "Undoable", icon: "undo" },
+          { value: "failed", label: "Failed", dot: k.rose },
+          { value: "undone", label: "Undone", dot: k.mute },
         ]}
       />
+      {side === "phone" && entries.length ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginLeft: 4 }}>
+          <Icon name={problem ? "warn" : "check"} size={14} color={problem ? k.rose : k.sage} />
+          <Txt size={12.5} color={problem ? k.rose : k.sage}>
+            {problem ? `The log is broken at #${problem.seq}` : "The log is intact"}
+          </Txt>
+        </View>
+      ) : null}
       {note ? (
-        <Panel style={{ padding: 14, marginBottom: 12, borderColor: `${k.brass}73` }}>
+        <Panel style={{ padding: 14, borderColor: `${k.brass}73` }}>
           <Txt size={14}>{note}</Txt>
         </Panel>
       ) : null}
-    </>
+    </View>
   );
   return (
-    <Page scroll={false}>
-      {!entries.length ? (
+    <View style={{ flex: 1 }}>
+      {!rows.length ? (
         <>
           {header}
           <View style={{ alignItems: "center", paddingVertical: 48, gap: 8 }}>
-            <Icon name="list" size={36} color={k.mute} />
+            <Icon name={state === "offline" ? "unlink" : "list"} size={36} color={k.mute} />
             <Txt display w="600" size={19}>
-              Nothing yet
+              {state === "offline"
+                ? `${laptop?.name ?? "The laptop"} isn't connected`
+                : state === "loading"
+                  ? "Loading…"
+                  : entries.length
+                    ? "Nothing here"
+                    : "Nothing yet"}
             </Txt>
             <Txt size={14} color={k.sub} align="center">
-              Every action on either device shows up here, and most can be undone.
+              {state === "offline"
+                ? "Its log is read from it: it shows once it's back. This phone's log is in the menu."
+                : state === "loading"
+                  ? ""
+                  : query.trim()
+                    ? `Nothing matches “${query.trim()}”${status === "all" ? "" : ` among the ${status} ones`}.`
+                    : entries.length
+                      ? "No entries of this kind."
+                      : "Every action on either device shows up here, and most can be undone."}
             </Txt>
           </View>
         </>
@@ -213,7 +327,7 @@ export default function Log() {
           showsVerticalScrollIndicator={false}
         />
       )}
-    </Page>
+    </View>
   );
 }
 

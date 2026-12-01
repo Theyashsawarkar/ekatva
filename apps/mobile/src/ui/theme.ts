@@ -67,6 +67,13 @@ const DARK = {
   onEmber: "#2b1305",
   /** A volume or brightness level's fill. */
   fill: "#e9dfd1",
+  /** What fills a disk, by kind (Files' bar): a colour each, none a meaning colour. */
+  kPictures: "#8ea8c6",
+  kVideos: "#b49ac9",
+  kMusic: "#e58b52",
+  kApks: "#7fb8b0",
+  kArchives: "#c7b3a1",
+  kDocs: "#d7a3c4",
 };
 
 /**
@@ -106,6 +113,12 @@ const LIGHT: typeof DARK = {
   onCool: "#f1f6ff",
   onEmber: "#fff3ea",
   fill: "#3a3140",
+  kPictures: "#44658a",
+  kVideos: "#6f5591",
+  kMusic: "#ae4f1c",
+  kApks: "#2f7a70",
+  kArchives: "#7c6450",
+  kDocs: "#9a4a78",
 };
 
 /** The palette in use (light or dark, as the phone was when the app started). */

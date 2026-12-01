@@ -162,9 +162,11 @@ export function MediaTile({
 
   const scrub = usePanGesture({
     enabled: seekable,
+    // Active at the first touch (a tap seeks too). No failOffsetY with it:
+    // Gesture Handler refuses the pair (a render error in dev builds), and
+    // with minDistance 0 it never took effect anyway.
     minDistance: 0,
     shouldCancelWhenOutside: false,
-    failOffsetY: [-16, 16],
     onBegin: (e) => {
       "worklet";
       held.set(withTiming(1, { duration: 140 }));
