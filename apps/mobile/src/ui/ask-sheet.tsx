@@ -29,7 +29,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { errorText } from "./errors";
 import { Icon } from "./icon";
 import { closeOverlays, DOCK_STEP, Txt, toast, useDockSlot } from "./lac";
-import { useApp, useLink, useWatch, watchOf } from "./state";
+import { useApp, useLink, useRefreshWhile, useWatch, watchOf } from "./state";
 import { font, k } from "./theme";
 
 const REC = /\s*\(recommended\)\s*$/i;
@@ -44,6 +44,9 @@ export function AskSheets() {
     watchOf(client?.asks.watch.subscribe),
     [client],
   );
+  // Up on screen: asked again every few seconds, so an answer given on the
+  // laptop takes it away even if the push was missed.
+  useRefreshWhile(!!asks.data?.length, asks.reload);
   /** Put away (swiped down): shown as the pill until you tap it. */
   const [away, setAway] = useState<ReadonlySet<string>>(new Set());
   const list = asks.data ?? [];

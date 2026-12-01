@@ -337,6 +337,23 @@ export function watchOf<T>(
  * each change over one subscription held while a screen showing it is in
  * focus and the app in front, and a poll every 30 s as a safety net.
  */
+/**
+ * While `on` (a sheet is up), asks again every `ms`: what it shows can't stay
+ * on screen after it ended, even if a pushed change was missed (the app out
+ * of front for a fingerprint prompt, the link changing hands). 2026-12-01.
+ */
+export function useRefreshWhile(on: boolean, reload: () => void, ms = 4000) {
+  const r = useRef(reload);
+  useEffect(() => {
+    r.current = reload;
+  });
+  useEffect(() => {
+    if (!on) return;
+    const t = setInterval(() => r.current(), ms);
+    return () => clearInterval(t);
+  }, [on, ms]);
+}
+
 export function useWatch<T>(
   key: string,
   load: () => Promise<T> | null,

@@ -30,7 +30,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { errorText } from "./errors";
 import { Icon, type IconName } from "./icon";
 import { closeOverlays, DOCK_STEP, Txt, toast, useDockSlot } from "./lac";
-import { useApp, useLink, useWatch, watchOf } from "./state";
+import { useApp, useLink, useRefreshWhile, useWatch, watchOf } from "./state";
 import { font, k } from "./theme";
 
 const NAMES: Record<MergeMethod, string> = {
@@ -49,6 +49,9 @@ export function MergeSheets() {
     watchOf(client?.merges.watch.subscribe),
     [client],
   );
+  // Up on screen: asked again every few seconds, so an answer given on the
+  // laptop takes it away even if the push was missed.
+  useRefreshWhile(!!merges.data?.length, merges.reload);
   const [away, setAway] = useState<ReadonlySet<string>>(new Set());
   const list = merges.data ?? [];
   const m = list[0];

@@ -500,6 +500,15 @@ export class RootBridge {
       socket,
     };
     this.asks.set(id, a);
+    // The same safety net as root requests: a question its window never ends goes.
+    const t = setTimeout(() => {
+      if (this.asks.get(id) !== a) return;
+      this.log(`a question from ${a.requester} dropped: no word from its window in 11 minutes`);
+      this.removeAsk(id);
+      socket.end();
+    }, ROOT_STALE_MS);
+    t.unref?.();
+    socket.once("close", () => clearTimeout(t));
     this.log(`a question from ${a.requester}: waiting on the laptop and the phone`);
     this.emitAsks();
     return id;

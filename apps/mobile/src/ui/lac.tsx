@@ -13,6 +13,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  ActivityIndicator,
   Animated,
   KeyboardAvoidingView,
   Modal,
@@ -421,14 +422,19 @@ export function Btn({
         {
           backgroundColor: t.bg,
           borderColor: t.border,
-          opacity: disabled ? 0.4 : pressed ? 0.8 : 1,
+          // Busy keeps its label (what's on its way), with a spinner: not "…" alone.
+          opacity: disabled && !busy ? 0.4 : busy ? 0.75 : pressed ? 0.8 : 1,
         },
         style,
       ]}
     >
-      {icon ? <Icon name={icon} size={18} color={t.fg} /> : null}
-      <Txt w="600" size={15} color={t.fg}>
-        {busy ? "…" : label}
+      {busy ? (
+        <ActivityIndicator size="small" color={t.fg} />
+      ) : icon ? (
+        <Icon name={icon} size={18} color={t.fg} />
+      ) : null}
+      <Txt w="600" size={15} color={t.fg} lines={1}>
+        {label}
       </Txt>
     </Pressable>
   );

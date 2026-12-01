@@ -8,7 +8,15 @@ import { errorText } from "../../ui/errors";
 import { Icon, type IconName } from "../../ui/icon";
 import { Btn, Glyph, Sheet, Toggle, Txt, toast } from "../../ui/lac";
 import { Outcome } from "../../ui/root-outcome";
-import { useApp, useLaptop, useLink, usePoll, useWatch, watchOf } from "../../ui/state";
+import {
+  useApp,
+  useLaptop,
+  useLink,
+  usePoll,
+  useRefreshWhile,
+  useWatch,
+  watchOf,
+} from "../../ui/state";
 import { font, k } from "../../ui/theme";
 
 /** dvarapala's limits (dialog.py): open 10 minutes, 3 wrong passwords. */
@@ -115,16 +123,7 @@ export default function Root() {
   // prompt took the app out of front, the push was dropped, and a run that
   // took 3 ms ended unseen: the sheet stayed on "Checking…").
   const waitingForVerdict = (r?.state === "checking" && r.by === "phone") || busy;
-  // (In a ref: reload is new each render, and the countdown renders every second.)
-  const reload = useRef(pending.reload);
-  useEffect(() => {
-    reload.current = pending.reload;
-  });
-  useEffect(() => {
-    if (!waitingForVerdict) return;
-    const t = setInterval(() => reload.current(), 1500);
-    return () => clearInterval(t);
-  }, [waitingForVerdict]);
+  useRefreshWhile(!!r, pending.reload, waitingForVerdict ? 1500 : 4000);
 
   // Answered (here or on the laptop) or ended: the sheet goes at once
   // (2026-12-01, the user's choice). The commands run on in the background;
