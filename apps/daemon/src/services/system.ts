@@ -171,11 +171,12 @@ export class SystemService {
       jyoti: Status["jyoti"];
       waiting: number;
       firewall?: Status["firewall"];
+      desktop?: Status["desktop"];
     }>,
   ) {}
 
   async status(): Promise<Status> {
-    const { jyoti, waiting, firewall = null } = await this.extra();
+    const { jyoti, waiting, firewall = null, desktop } = await this.extra();
     return {
       name: this.name,
       battery: battery(),
@@ -186,6 +187,7 @@ export class SystemService {
       waiting,
       locked: await locked(),
       firewall,
+      ...(desktop ? { desktop } : {}),
     };
   }
 

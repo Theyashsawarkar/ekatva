@@ -282,6 +282,21 @@ export const Status = z.object({
   locked: z.boolean().nullable(),
   /** What keeps phones on the same network out (a firewall), with the fix; null when nothing. */
   firewall: z.object({ problem: z.string(), fix: z.string() }).nullable().optional(),
+  /**
+   * The desktop at the laptop's own screen: "up" (a compositor answers),
+   * "starting" (logged in at the seat, no compositor yet: `since` is when the
+   * session opened, `log` sway's last lines once it's late, `canRestart` when
+   * a phone login's wrapper can start it again), "none" (nobody at the seat).
+   * Older laptops leave it out.
+   */
+  desktop: z
+    .object({
+      state: z.enum(["up", "starting", "none"]),
+      since: z.number().nullable(),
+      canRestart: z.boolean(),
+      log: z.array(z.string()),
+    })
+    .optional(),
 });
 export type Status = z.infer<typeof Status>;
 
@@ -606,6 +621,10 @@ export interface LaptopServices {
      */
     unlock(password: string): Promise<Done<{ was: "locked" | "unlocked" }>>;
     suspend(): Promise<Done<null>>;
+    /** Starts the desktop again in a session a phone login opened (sway didn't come up). */
+    desktopStart(): Promise<Done<null>>;
+    /** Ends the session at the laptop's screen: back to the login screen. */
+    logout(): Promise<Done<null>>;
   };
   agents: {
     list(): Promise<AgentSession[]>;
@@ -1173,6 +1192,12 @@ const power = api.router({
     .meta({ cap: "unlock" })
     .input(z.object({ password: z.string().min(1).max(1024) }))
     .mutation(async ({ ctx, input }) => done(ctx, await ctx.services.power.unlock(input.password))),
+  desktopStart: p
+    .meta({ cap: "unlock" })
+    .mutation(async ({ ctx }) => done(ctx, await ctx.services.power.desktopStart())),
+  logout: p
+    .meta({ cap: "power" })
+    .mutation(async ({ ctx }) => done(ctx, await ctx.services.power.logout())),
 });
 
 const Which = z.string().max(200).nullable().default(null);

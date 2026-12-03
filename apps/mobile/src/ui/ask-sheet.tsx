@@ -10,8 +10,9 @@
  * it waits as a pill at the bottom, and a tap brings it back. Only "Dismiss"
  * tells the agent you won't answer.
  */
-import type { AgentAsk, AskAnswer } from "@ekatva/protocol";
+import type { AgentAsk, AgentSession, AskAnswer } from "@ekatva/protocol";
 import * as Haptics from "expo-haptics";
+import { router, usePathname } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
   Animated,
@@ -26,6 +27,8 @@ import {
 } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { trustOf } from "./agents/question-dock";
+import { agentRoute } from "./agents/route";
 import { errorText } from "./errors";
 import { Icon } from "./icon";
 import { closeOverlays, DOCK_STEP, Txt, toast, useDockSlot } from "./lac";
@@ -33,6 +36,48 @@ import { useApp, useLink, useRefreshWhile, useWatch, watchOf } from "./state";
 import { font, k } from "./theme";
 
 const REC = /\s*\(recommended\)\s*$/i;
+
+/** What an agent's own question (on its screen) needs to be answered: which key each option is. */
+interface FromAgent {
+  pane: string;
+  hash: string;
+  keys: string[];
+}
+
+/** A question on an agent's screen (Claude Code's, in tmux) as a sheet's question. */
+function agentAsk(a: AgentSession): { ask: AgentAsk; from: FromAgent } | null {
+  const q = a.question;
+  if (!q) return null;
+  const who = a.name || a.session || "An agent";
+  const trust = trustOf(q);
+  const options = trust
+    ? [
+        {
+          key: trust.yes,
+          label: "Yes, I trust this folder",
+          description: `${who} will read, edit and run files in it`,
+        },
+        { key: trust.no, label: "No, exit", description: "" },
+      ]
+    : q.options.map((o) => ({ key: o.key, label: o.label, description: "" }));
+  return {
+    ask: {
+      id: `agent:${a.id}:${q.hash}`,
+      requester: who,
+      reason: "",
+      at: 0,
+      questions: [
+        {
+          header: "",
+          question: trust ? "Trust this folder?" : q.text,
+          multi: false,
+          options: options.map(({ label, description }) => ({ label, description })),
+        },
+      ],
+    },
+    from: { pane: a.id, hash: q.hash, keys: options.map((o) => o.key) },
+  };
+}
 
 export function AskSheets() {
   const { session, phase } = useApp();
@@ -47,11 +92,66 @@ export function AskSheets() {
   // Up on screen: asked again every few seconds, so an answer given on the
   // laptop takes it away even if the push was missed.
   useRefreshWhile(!!asks.data?.length, asks.reload);
+  // An agent's own question (Claude Code's, on its screen in tmux): the same
+  // sheet, over whatever screen you're on (2026-12-03: it used to be a row on
+  // Home and a dock on the agent's page only).
+  const agents = useWatch(
+    "agents.list",
+    () => client?.agents.list.query() ?? null,
+    watchOf(client?.agents.watch.subscribe),
+    [client],
+  );
+  const path = usePathname();
   /** Put away (swiped down): shown as the pill until you tap it. */
   const [away, setAway] = useState<ReadonlySet<string>>(new Set());
   const list = asks.data ?? [];
-  const a = list[0];
+  const fromAgents = (agents.data ?? [])
+    .map(agentAsk)
+    .filter((x): x is NonNullable<ReturnType<typeof agentAsk>> => x !== null);
+  const own = list[0];
+  const theirs = own ? null : (fromAgents[0] ?? null);
+  const a = own ?? theirs?.ask;
   if (!client || phase !== "ready" || !a) return null;
+  // On that agent's own page its question is docked where the message box was.
+  if (theirs && path === `/agent/${theirs.from.pane.replace(/^%/, "p")}`) return null;
+  const more = list.length + fromAgents.length - 1;
+  const away$ = (v: boolean) =>
+    setAway((s) => {
+      const n = new Set(s);
+      if (v) n.add(a.id);
+      else n.delete(a.id);
+      return n;
+    });
+  if (theirs) {
+    const { pane, hash, keys } = theirs.from;
+    const answer = async (answers: AskAnswer[] | null) => {
+      const key = answers ? keys[answers[0]?.picks[0] ?? -1] : undefined;
+      if (!key) return false;
+      try {
+        await client.agents.answer.mutate({ id: pane, option: key, questionHash: hash });
+        toast(`Answered ${a.requester}`);
+        agents.reload();
+        return true;
+      } catch (e) {
+        toast(errorText(e));
+        agents.reload();
+        return false;
+      }
+    };
+    return (
+      <AskSheet
+        key={a.id}
+        ask={a}
+        more={more}
+        away={away.has(a.id)}
+        setAway={away$}
+        onSend={answer}
+        typed={false}
+        aside={{ label: "Open", onPress: () => router.push(agentRoute(pane)) }}
+        where="on its screen on the laptop"
+      />
+    );
+  }
   const send = async (answers: AskAnswer[] | null) => {
     try {
       await client.asks.answer.mutate({ id: a.id, answers });
@@ -65,21 +165,7 @@ export function AskSheets() {
     }
   };
   return (
-    <AskSheet
-      key={a.id}
-      ask={a}
-      more={list.length - 1}
-      away={away.has(a.id)}
-      setAway={(v) =>
-        setAway((s) => {
-          const n = new Set(s);
-          if (v) n.add(a.id);
-          else n.delete(a.id);
-          return n;
-        })
-      }
-      onSend={send}
-    />
+    <AskSheet key={a.id} ask={a} more={more} away={away.has(a.id)} setAway={away$} onSend={send} />
   );
 }
 
@@ -89,12 +175,20 @@ function AskSheet({
   away,
   setAway,
   onSend,
+  typed: canType = true,
+  aside,
+  where = "also on the laptop",
 }: {
   ask: AgentAsk;
   more: number;
   away: boolean;
   setAway: (v: boolean) => void;
   onSend: (answers: AskAnswer[] | null) => Promise<boolean>;
+  /** Can you answer in your own words (an agent's screen question: only its options)? */
+  typed?: boolean;
+  /** In Dismiss's place (an agent's screen question can't be dismissed, only answered). */
+  aside?: { label: string; onPress: () => void };
+  where?: string;
 }) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -267,7 +361,7 @@ function AskSheet({
                     {ask.requester} asks you
                   </Txt>
                   <Txt size={12} color={k.sub} lines={1}>
-                    {n > 1 ? `${n} questions` : "A question"} · also on the laptop
+                    {n > 1 ? `${n} questions` : "A question"} · {where}
                     {more ? ` · ${more} more after this` : ""}
                   </Txt>
                 </View>
@@ -380,15 +474,17 @@ function AskSheet({
                 </Pressable>
               );
             })}
-            <TextInput
-              value={texts[step] ?? ""}
-              onChangeText={write}
-              editable={!busy}
-              placeholder={q.multi ? "Add your own…" : "Or type your own answer…"}
-              placeholderTextColor={k.mute}
-              multiline
-              style={[s.input, { borderColor: typed ? k.text : k.line }]}
-            />
+            {canType ? (
+              <TextInput
+                value={texts[step] ?? ""}
+                onChangeText={write}
+                editable={!busy}
+                placeholder={q.multi ? "Add your own…" : "Or type your own answer…"}
+                placeholderTextColor={k.mute}
+                multiline
+                style={[s.input, { borderColor: typed ? k.text : k.line }]}
+              />
+            ) : null}
           </ScrollView>
 
           <View style={[s.bar, { paddingBottom: 14 + insets.bottom }]}>
@@ -404,6 +500,23 @@ function AskSheet({
               >
                 <Txt w="600" size={14.5}>
                   Back
+                </Txt>
+              </Pressable>
+            ) : aside ? (
+              <Pressable
+                onPress={() => {
+                  putAway();
+                  aside.onPress();
+                }}
+                disabled={busy}
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  s.btn,
+                  { backgroundColor: pressed ? k.lift : "transparent" },
+                ]}
+              >
+                <Txt w="600" size={14.5} color={k.sub}>
+                  {aside.label}
                 </Txt>
               </Pressable>
             ) : (

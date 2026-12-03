@@ -143,7 +143,7 @@ export function QuestionTile({
       <Txt w="600" size={16.5} style={{ marginTop: 12, lineHeight: 23 }}>
         {q.text}
       </Txt>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
+      <View style={{ gap: 8, marginTop: 12 }}>
         {q.options.slice(0, 3).map((o, i) => (
           <Pressable
             key={o.key}
@@ -158,8 +158,8 @@ export function QuestionTile({
               { opacity: pressed ? 0.85 : 1 },
             ]}
           >
-            <Txt w="600" size={13} color={i === 0 ? k.ink : k.text} lines={1}>
-              {o.label.length > 22 ? `${o.label.slice(0, 20)}…` : o.label}
+            <Txt w="600" size={14} color={i === 0 ? k.ink : k.text} lines={1} style={{ flex: 1 }}>
+              {o.label}
             </Txt>
           </Pressable>
         ))}
@@ -249,13 +249,15 @@ const t = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 3,
   },
+  // Full width, text from the left (2026-12-03: answers are never centred).
   ans: {
+    flexDirection: "row",
+    alignItems: "center",
     borderWidth: 1,
     borderColor: k.line2,
-    borderRadius: 99,
-    paddingHorizontal: 13,
-    paddingVertical: 8,
-    maxWidth: "100%",
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
   },
   fabWrap: { position: "absolute", right: 20 },
   fab: {

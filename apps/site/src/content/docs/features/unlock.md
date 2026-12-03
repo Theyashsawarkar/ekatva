@@ -38,3 +38,21 @@ It needs ydotool's daemon (`ydotoold`), the same one the trackpad uses.
 After a reboot the laptop is at the login screen, and ekatva (a part of your
 session) isn't running yet, so Unlock can't reach it. With [ekatva-link](../link/) installed,
 the phone can log in from there too, with the same saved password.
+
+Home then shows what the laptop's screen shows, as text: the login box, with
+your name and its battery. **Slide to log in** (a slide, so a pocket can't),
+then touch the fingerprint sensor.
+
+Logging in isn't done until the desktop is up. The phone follows it,
+password checked, session opened, desktop starting, and says so on the
+laptop's screen too. If no desktop answers within 45 seconds, it says the
+desktop didn't start, shows sway's last log lines, and offers:
+
+- **Start the desktop**: stops the stuck sway and starts it again in the same
+  session (for logins from the phone; this second try logs sway's debug
+  output, `journalctl -t sway`). Needs the "Unlock the laptop" permission.
+- **Log out**: back to the login screen. **Restart**: the whole laptop. Both
+  need the power permission.
+
+Where sway was stuck, 40 seconds in, is in the journal:
+`journalctl -t ekatva-session`.

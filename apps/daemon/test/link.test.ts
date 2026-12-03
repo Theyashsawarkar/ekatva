@@ -428,7 +428,13 @@ describe.skipIf(!BIN)("ekatva-link", () => {
     expect(await exited).toBe(0);
     const types = said.map((m) => m.type);
     expect(types).toContain("cancel_session");
-    expect(said.at(-1)).toMatchObject({ type: "start_session", cmd: ["/bin/sh", "-c", "sway"] });
+    // The session command inside the wrapper (it reports, and can start the desktop again):
+    // the command and the phone's name as arguments, never pasted into the script.
+    const start = said.at(-1) as { type: string; cmd: string[] };
+    expect(start.type).toBe("start_session");
+    expect(start.cmd.slice(0, 2)).toEqual(["/bin/sh", "-c"]);
+    expect(start.cmd[2]).toContain("ekatva-desktop");
+    expect(start.cmd.slice(3, 5)).toEqual(["ekatva-session", "sway"]);
     channel.close();
     greetd.close();
   });

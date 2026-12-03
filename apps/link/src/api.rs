@@ -3,7 +3,7 @@
 //! `{"id", "ok": false, "e", "code"}`. Each method needs its capability, from the
 //! phone's grants in the link's devices.json:
 //!
-//!   status            status   powered on, at the login screen or logged in, battery
+//!   status            status   powered on, at the login screen or logged in, whose, battery
 //!   login {password}  unlock   log in at the login screen (through ekatva-greeter)
 //!   reboot, poweroff  power    through logind (a polkit rule allows the `ekatva` user)
 //!
@@ -48,6 +48,7 @@ fn answer(hub: &Hub, key: &str, method: &str, p: &Value) -> Result<Value, Failur
                 "name": hub.cfg.name,
                 "session": hub.has_session(),
                 "loginScreen": hub.has_greeter(),
+                "user": user_name(hub.cfg.owner),
                 "battery": battery(),
                 "uptime": hub.uptime().as_secs(),
             }))

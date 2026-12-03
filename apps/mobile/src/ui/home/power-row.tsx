@@ -49,7 +49,8 @@ export function PowerRow({
 /**
  * A red knob you drag to the end, for what a stray tap must never start
  * (power off, forgetting the laptop). Then onDone (which asks for the
- * fingerprint); let go early and it springs back.
+ * fingerprint); let go early and it springs back. `tone="calm"`: the same
+ * guard for what isn't dangerous, only deliberate (logging in from a pocket).
  */
 export function Slide({
   label,
@@ -57,13 +58,16 @@ export function Slide({
   onDone,
   disabled,
   style,
+  tone = "danger",
 }: {
   label: string;
   icon: IconName;
   onDone: () => void;
   disabled?: boolean;
   style?: ViewStyle;
+  tone?: "danger" | "calm";
 }) {
+  const calm = tone === "calm";
   const [w, setW] = useState(0);
   const x = useRef(new Animated.Value(0)).current;
   const max = Math.max(0, w - KNOB - PAD * 2);
@@ -78,9 +82,11 @@ export function Slide({
     onUpdate: (e) => x.setValue(Math.max(0, Math.min(max, e.translationX))),
     onDeactivate: (e) => {
       if (e.translationX >= max * DONE) {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(
-          () => undefined,
-        );
+        void Haptics.notificationAsync(
+          calm
+            ? Haptics.NotificationFeedbackType.Success
+            : Haptics.NotificationFeedbackType.Warning,
+        ).catch(() => undefined);
         Animated.timing(x, { toValue: max, duration: 90, useNativeDriver: true }).start(() => {
           onDone();
           back();
@@ -96,7 +102,7 @@ export function Slide({
   return (
     <GestureDetector gesture={pan}>
       <View
-        style={[s.track, style]}
+        style={[s.track, calm ? { borderColor: k.line2, backgroundColor: k.plum } : null, style]}
         onLayout={(e) => setW(e.nativeEvent.layout.width)}
         accessible
         accessibilityRole="button"
@@ -106,12 +112,18 @@ export function Slide({
         onAccessibilityAction={() => !disabled && onDone()}
       >
         <Animated.View style={[StyleSheet.absoluteFill, s.center, { opacity: fade }]}>
-          <Txt w="600" size={14} color={k.rose} style={{ marginLeft: KNOB - 8 }}>
+          <Txt w="600" size={14} color={calm ? k.sub : k.rose} style={{ marginLeft: KNOB - 8 }}>
             {label}
           </Txt>
         </Animated.View>
-        <Animated.View style={[s.knob, { transform: [{ translateX: x }] }]}>
-          <Icon name={icon} size={22} color={k.onRose} />
+        <Animated.View
+          style={[
+            s.knob,
+            calm ? { backgroundColor: k.text } : null,
+            { transform: [{ translateX: x }] },
+          ]}
+        >
+          <Icon name={icon} size={24} color={calm ? k.ink : k.onRose} />
         </Animated.View>
       </View>
     </GestureDetector>

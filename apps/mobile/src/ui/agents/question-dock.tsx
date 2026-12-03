@@ -94,7 +94,8 @@ export function QuestionDock({
               { opacity: pressed ? 0.85 : 1 },
             ]}
           >
-            <Txt size={15} w="600" color={i === 0 ? k.ink : k.text} align="center" lines={2}>
+            <View style={[s.mark, i === 0 ? { borderColor: k.ink } : null]} />
+            <Txt size={15} w="600" color={i === 0 ? k.ink : k.text} lines={2} style={{ flex: 1 }}>
               {o.label}
             </Txt>
           </Pressable>
@@ -118,11 +119,16 @@ const s = StyleSheet.create({
   },
   head: { flexDirection: "row", alignItems: "center", gap: 8 },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: k.amber },
+  // Left-aligned, a round mark first, like the question sheet's options (2026-12-03).
   btn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
     borderWidth: 1,
     borderColor: k.line2,
-    borderRadius: 99,
+    borderRadius: 18,
     paddingVertical: 13,
     paddingHorizontal: 16,
   },
+  mark: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: k.line2 },
 });

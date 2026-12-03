@@ -8,8 +8,7 @@ import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { sameMedia } from "../../core/equal";
-import { agentRoute } from "../../ui/agents/route";
-import { AtLoginScreen } from "../../ui/at-login-screen";
+import { AtLoginScreen, DesktopWait } from "../../ui/at-login-screen";
 import { errorText } from "../../ui/errors";
 import { AppearanceTile } from "../../ui/home/appearance-tile";
 import { DeviceTile } from "../../ui/home/device-tile";
@@ -67,14 +66,6 @@ function LaptopHome() {
     [client],
     { equal: sameMedia },
   );
-  const agents = useWatch(
-    "agents.list",
-    () => client?.agents.list.query() ?? null,
-    watchOf(client?.agents.watch.subscribe),
-    [client],
-  );
-  // Root requests: only when this phone may answer them (else quietly nothing).
-
   // The permissions ekatva needs and Android hasn't granted yet: a reminder until they are.
   const { perms } = usePermissions();
   const needed = (perms ?? []).filter((p) => p.essential && !p.on);
@@ -135,7 +126,6 @@ function LaptopHome() {
       </Page>
     );
 
-  const ask = (agents.data ?? []).find((a) => a.question);
   const jyotiLevel: JyotiLevel = level ?? jyoti.data?.level ?? status.data?.jyoti ?? "off";
 
   const setJyoti = async (l: JyotiLevel) => {
@@ -158,6 +148,10 @@ function LaptopHome() {
       .mutate({ player, position })
       .then(media.reload, (e: unknown) => toast(errorText(e)));
   const m = media.data;
+  // Logged in, but the laptop's screen has no desktop yet (or never got one).
+  const desktop = status.data?.desktop;
+  if (desktop?.state === "starting")
+    return <DesktopWait desktop={desktop} reload={status.reload} />;
 
   return (
     <Page>
@@ -180,15 +174,6 @@ function LaptopHome() {
           sub={needed.map((p) => p.title).join(", ")}
           action="Allow"
           onPress={() => router.push("/permissions")}
-        />
-      ) : null}
-      {ask ? (
-        <AsksRow
-          tone="amber"
-          title={`${ask.name || ask.session} asks you`}
-          sub={ask.question?.text ?? ""}
-          action="Answer"
-          onPress={() => router.push(agentRoute(ask.id))}
         />
       ) : null}
 

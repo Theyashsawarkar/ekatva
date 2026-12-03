@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { TextInput, View } from "react-native";
 import { LaptopPasswords } from "../core/vault";
 import { vaultBox } from "../platform";
+import { markLoggingIn } from "../ui/at-login-screen";
 import { errorText } from "../ui/errors";
 import { Icon } from "../ui/icon";
 import { Btn, Glyph, Sheet, Toggle, Txt, toast } from "../ui/lac";
@@ -53,6 +54,7 @@ export default function LaptopUnlock() {
     if (login) {
       if (!session || link.status !== "online") throw new Error(`${name} isn't connected`);
       await session.link.askLink("login", { password: pw });
+      markLoggingIn();
       return;
     }
     if (!client) throw new Error(`${name} isn't connected`);

@@ -113,10 +113,13 @@ fn login(h: &Value, child: &Arc<Mutex<Option<Child>>>, cmd: &[String]) -> Value 
             let _ = c.wait();
         }
     }
-    // Never a surprise: the screen says who is logging in.
-    print!("\x1b[2J\x1b[H\n\n    Logging in from {phone}…\n");
+    // Never a surprise: the screen says who is logging in. A full reset
+    // first (RIS): tuigreet was stopped, not left, so its raw mode, hidden
+    // cursor and alternate screen are still on the console.
+    let _ = Command::new("stty").arg("sane").status();
+    print!("\x1bc\x1b[2J\x1b[H\n\n    Logging in from {phone}…\n");
     let _ = io::stdout().flush();
-    let result = greetd(&sock, user, password);
+    let result = greetd(&sock, user, password, phone);
     match result {
         Ok(()) => json!({"ok": true}),
         Err(Failure::Wrong) => {
@@ -155,7 +158,7 @@ fn recv(s: &mut UnixStream) -> io::Result<Value> {
 
 /// greetd-ipc(7): create_session, answer its questions (the secret one with
 /// the password), start_session.
-fn greetd(sock: &str, user: &str, password: &str) -> Result<(), Failure> {
+fn greetd(sock: &str, user: &str, password: &str, phone: &str) -> Result<(), Failure> {
     let io = |e: io::Error| Failure::Other(format!("greetd: {e}"));
     let mut s = UnixStream::connect(sock).map_err(io)?;
     s.set_read_timeout(Some(Duration::from_secs(30))).map_err(io)?;
@@ -203,13 +206,58 @@ fn greetd(sock: &str, user: &str, password: &str) -> Result<(), Failure> {
         }
     }
     let cmd = session_command();
-    send(&mut s, &json!({"type": "start_session", "cmd": ["/bin/sh", "-c", cmd], "env": []})).map_err(io)?;
+    send(&mut s, &json!({"type": "start_session", "cmd": session_argv(&cmd, phone), "env": []})).map_err(io)?;
     let r = recv(&mut s).map_err(io)?;
     if r["type"] == "success" {
         Ok(())
     } else {
         Err(Failure::Other(r["description"].as_str().unwrap_or("greetd couldn't start the session").to_string()))
     }
+}
+
+/// The session a phone login starts: the session command inside a small
+/// wrapper (2026-12-03: a phone login once opened the session and sway never
+/// came up, leaving a bare console cursor and no clue). The wrapper
+///  - says on the console what's happening, so the screen is never blank;
+///  - leaves its pid in $XDG_RUNTIME_DIR/ekatva-desktop/wrapper, so the
+///    user's ekatva can start the desktop again: it writes `again` there and
+///    stops sway, and the wrapper runs the command once more, in this same
+///    seat session (only a process in it may take the screen). A retry of a
+///    command ending in `sway` runs `sway -d`: its debug log says why;
+///  - when no compositor is up 40 s in, writes where sway is stuck (its
+///    kernel wait channel and state) to the journal (`-t ekatva-session`).
+///
+/// The command and the phone's name are arguments, never pasted into the script.
+const WRAPPER: &str = r#"d="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/ekatva-desktop"
+mkdir -p "$d" && echo $$ > "$d/wrapper"
+say() { printf '\033[2J\033[H\n\n    %s\n' "$1"; }
+stty sane 2>/dev/null
+say "Logged in from $2. Starting the desktop…"
+extra=
+while :; do
+  rm -f "$d/again"
+  (
+    sleep 40
+    for s in "${XDG_RUNTIME_DIR:-/nonexistent}"/wayland-[0-9]*; do [ -S "$s" ] && exit 0; done
+    found=
+    for p in $(pgrep -u "$(id -u)" -x sway); do
+      found=1
+      logger -t ekatva-session "sway (pid $p) isn't up 40 s after the login: waiting in $(cat /proc/$p/wchan 2>/dev/null), $(grep '^State' /proc/$p/status 2>/dev/null)"
+    done
+    [ -n "$found" ] || logger -t ekatva-session "no sway process 40 s after the login"
+  ) </dev/null >/dev/null 2>&1 &
+  watch=$!
+  sh -c "$1$extra"
+  pkill -P "$watch" 2>/dev/null
+  kill "$watch" 2>/dev/null
+  [ -e "$d/again" ] || break
+  case "$1" in *sway) extra=" -d" ;; esac
+  say "Starting the desktop again…"
+done
+rm -f "$d/wrapper""#;
+
+fn session_argv(cmd: &str, phone: &str) -> Vec<String> {
+    vec!["/bin/sh".into(), "-c".into(), WRAPPER.into(), "ekatva-session".into(), cmd.into(), phone.into()]
 }
 
 /// The session tuigreet would start: its config's [session] command, else sway.
@@ -237,6 +285,28 @@ fn session_command() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wrapper_runs_the_command_and_starts_it_again_when_asked() {
+        let dir = std::env::temp_dir().join(format!("ekatva-wrapper-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let count = dir.join("count");
+        // First run: asks for another start (as the daemon does); second: just ends.
+        let cmd = format!(
+            "echo x >> {c}; [ $(wc -l < {c}) -lt 2 ] && touch {d}/ekatva-desktop/again; true",
+            c = count.display(),
+            d = dir.display()
+        );
+        let argv = super::session_argv(&cmd, "Phone; rm -rf /");
+        let out = std::process::Command::new(&argv[0]).args(&argv[1..]).env("XDG_RUNTIME_DIR", &dir).output().unwrap();
+        assert!(out.status.success());
+        assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 2);
+        let screen = String::from_utf8_lossy(&out.stdout);
+        assert!(screen.contains("Logged in from Phone; rm -rf /. Starting the desktop"));
+        assert!(screen.contains("Starting the desktop again"));
+        assert!(!dir.join("ekatva-desktop/wrapper").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn reads_tuigreets_session_command() {
         let dir = std::env::temp_dir().join(format!("ekg-{}", std::process::id()));

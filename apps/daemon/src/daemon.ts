@@ -101,6 +101,7 @@ import { AppsService } from "./services/apps.js";
 import { BeaconSender, VIRTUAL } from "./services/beacon.js";
 import { CallState } from "./services/calls.js";
 import { type ClipboardEvents, ClipboardSync, wlPasteEvents } from "./services/clipboardSync.js";
+import { DesktopService } from "./services/desktop.js";
 import { DesktopNotifications } from "./services/desktopNotifications.js";
 import { LaptopFiles } from "./services/files.js";
 import { type FirewallProblem, firewallProblem } from "./services/firewall.js";
@@ -124,6 +125,8 @@ const MAX_FAILURES = 8;
 const FAILURE_WINDOW_MS = 10 * 60_000;
 
 export interface DaemonOptions {
+  /** Is the desktop up, start it again, log out (tests pass a fake). */
+  desktop?: DesktopService;
   /**
    * How often the laptop checks a phone is still there (a ping over the link); a phone
    * silent for three of these is dropped, so one that walked out of range comes back
@@ -303,6 +306,7 @@ export class Daemon {
   /** This laptop's Vayu apps, and how phones reach them. */
   readonly apps: AppsService;
   readonly system: SystemService;
+  readonly desktop: DesktopService;
   readonly media: MediaService;
   /** Claude accounts through vesha; null when it isn't installed. */
   readonly accounts: AccountsService | null;
@@ -409,7 +413,9 @@ export class Daemon {
       o.dvarapalaLog,
       o.trustWindow,
     );
+    this.desktop = o.desktop ?? new DesktopService();
     this.system = new SystemService(o.config.name, async () => ({
+      desktop: await this.desktop.status().catch(() => undefined),
       jyoti: (await this.jyoti.get()).level,
       waiting: (await this.agents.list()).filter((s) => s.state === "waiting" || s.state === "done")
         .length,
@@ -1109,6 +1115,8 @@ export class Daemon {
         lock: () => this.system.lock(),
         unlock: (password) => this.system.unlock(password),
         suspend: () => this.system.suspend(),
+        desktopStart: () => this.desktop.start(),
+        logout: () => this.desktop.logout(),
       },
       appearance: {
         get: () => this.appearance.get(),
