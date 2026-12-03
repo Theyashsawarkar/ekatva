@@ -119,6 +119,16 @@ interface Native {
     urgency: number | null,
   ): void;
   closeLaptopNotification(id: string): void;
+  /** An install's notification, updated in place (Installer.progress): a bar while `ongoing`. */
+  installProgress(
+    key: string,
+    title: string,
+    text: string,
+    max: number,
+    now: number,
+    ongoing: boolean,
+  ): void;
+  installProgressClose(key: string): void;
   /** Reloads the app's JS in place (the phone switched light or dark). */
   reloadApp(): void;
   /** A PDF (a file: uri): its pages and each page's size in points. */

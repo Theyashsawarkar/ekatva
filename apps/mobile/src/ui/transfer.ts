@@ -59,7 +59,7 @@ export async function fetchFile(
       length: Math.min(PIECE, limit - offset),
     });
     const got = b64Length(r.data);
-    file.write(r.data, { encoding: "base64", append: offset > 0 });
+    await file.write(r.data, { encoding: "base64", append: offset > 0 });
     offset += got;
     if (r.eof || !got) break;
   }

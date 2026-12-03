@@ -15,6 +15,12 @@
  *
  * What ekatva installed is kept (`packages` in the phone's store): its name,
  * version, key, who sent it and when, and whether it's still there.
+ *
+ * Every build sent is installed (2026-12-03): one at a time, in the order
+ * sent (the rest wait, "queued"); the download is checked (its size, then
+ * that Android can read it and its hash) and fetched again, up to three
+ * times, when it arrived damaged; one that still fails stays listed on the
+ * Apps page, with Try again, until you dismiss it.
  */
 import {
   type ApkInfo,
@@ -44,6 +50,16 @@ export interface PackageHost {
   uninstall(pkg: string): Promise<{ ok: boolean; cancelled: boolean; message: string }>;
   open(pkg: string): Promise<void>;
   notify(title: string, text: string): void;
+  /** An install's own notification, updated in place (a bar while `ongoing`); without it, `notify` at the start and end. */
+  progress?(
+    key: string,
+    title: string,
+    text: string,
+    max: number,
+    now: number,
+    ongoing: boolean,
+  ): void;
+  progressClose?(key: string): void;
   /** This app's own package name. */
   self: string;
   /**
@@ -78,7 +94,11 @@ export interface InstallJob {
   from: string;
   size: number;
   got: number;
-  stage: "downloading" | "installing" | "done" | "failed";
+  stage: "queued" | "downloading" | "installing" | "done" | "failed";
+  /** Which try this is (a damaged download is fetched again). */
+  attempt: number;
+  /** You've seen how it ended (on the Apps page): the strip leaves it out. */
+  seen: boolean;
   outcome: InstallOutcome["outcome"] | null;
   message: string | null;
   at: number;
@@ -87,8 +107,13 @@ export interface InstallJob {
 const KEY = "packages";
 /** How long an install waits for your answer in Android's dialog. */
 const INSTALL_WAIT_MS = 10 * 60_000;
-/** A finished install stays on screen this long. */
+/** A finished install stays on screen this long (a failed one stays until dismissed). */
 const SHOWN_MS = 8_000;
+/** Downloads of one build before it's called failed. */
+const TRIES = 3;
+
+/** The download arrived damaged: fetched again. */
+class Damaged extends Error {}
 
 const b64Length = (b64: string) => {
   const pad = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
@@ -97,6 +122,10 @@ const b64Length = (b64: string) => {
 
 export class PhonePackages {
   private jobs = new Map<string, InstallJob>();
+  /** What each job installs, for Try again. */
+  private sent = new Map<string, { item: ShelfItem; from: string }>();
+  /** Installs run one at a time, in the order sent. */
+  private line: Promise<unknown> = Promise.resolve();
   private subs = new Set<(jobs: InstallJob[]) => void>();
 
   constructor(
@@ -121,17 +150,67 @@ export class PhonePackages {
 
   private set(id: string, change: Partial<InstallJob>): void {
     const j = this.jobs.get(id);
-    if (!j) return;
-    Object.assign(j, change);
-    const list = this.current();
-    for (const cb of this.subs) cb(list);
+    if (j) Object.assign(j, change);
+    else if (id) return;
+    if (j) this.note(j);
+    this.publish();
   }
 
-  /** Takes a finished job's card away a moment later (not a newer job of the same id). */
+  /** What each install's notification last said, so a download updates it once per percent. */
+  private noted = new Map<string, string>();
+  /** The install's notification: progress while it downloads, then how it ended. */
+  private note(j: InstallJob): void {
+    const h = this.host;
+    if (!h.progress) return;
+    const mb = (n: number) => (n / 1048576).toFixed(1);
+    const pct = j.size ? Math.floor((j.got / j.size) * 100) : 0;
+    const name = `${j.label} ${j.versionName}`;
+    const [title, text, max, now, ongoing] =
+      j.stage === "queued"
+        ? [`Waiting: ${name}`, "Installs after the one before it", 0, 0, true]
+        : j.stage === "downloading"
+          ? [
+              `Downloading ${name}`,
+              `${mb(j.got)} of ${mb(j.size)} MB · ${pct}%${j.attempt > 1 ? ` · try ${j.attempt} of ${TRIES}` : ""}`,
+              100,
+              pct,
+              true,
+            ]
+          : j.stage === "installing"
+            ? [`Installing ${name}`, "Android may ask you", 0, 0, true]
+            : j.stage === "done"
+              ? [
+                  `${j.outcome === "updated" ? "Updated" : j.outcome === "reinstalled" ? "Reinstalled" : "Installed"} ${name}`,
+                  `From ${j.from}`,
+                  0,
+                  0,
+                  false,
+                ]
+              : [
+                  `${name} wasn't installed`,
+                  `${j.message ?? "Something went wrong"} · tap to try again`,
+                  0,
+                  0,
+                  false,
+                ];
+    const said = `${title}|${text}`;
+    if (this.noted.get(j.id) === said) return;
+    this.noted.set(j.id, said);
+    try {
+      h.progress(j.id, title, text, max, now, ongoing);
+    } catch {
+      // a note, not the install
+    }
+  }
+
+  /** Takes a finished job's card away a moment later (not a newer job of the same id); a failed one stays. */
   private end(id: string): void {
     const job = this.jobs.get(id);
+    if (job?.stage === "failed") return;
     setTimeout(() => {
       if (this.jobs.get(id) !== job) return;
+      this.sent.delete(id);
+      this.noted.delete(id);
       this.jobs.delete(id);
       const list = this.current();
       for (const cb of this.subs) cb(list);
@@ -167,17 +246,58 @@ export class PhonePackages {
     return out.sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
-  /** Downloads a build from the laptop's shelf, then installs it. */
-  async fetch(item: ShelfItem, from: string): Promise<Done<InstallOutcome>> {
-    if (item.size > PACKAGE_MAX) throw new Error("too big for an app");
-    const read = this.shelf();
-    if (!read) throw new Error("the laptop isn't connected");
+  /** Marks every finished install as seen (the Apps page shows them): the strip lets them go. */
+  acknowledge(): void {
+    let changed = false;
+    for (const j of this.jobs.values())
+      if ((j.stage === "done" || j.stage === "failed") && !j.seen) {
+        j.seen = true;
+        changed = true;
+      }
+    if (changed) this.set("", {});
+  }
+
+  /** Takes a failed install off the list. */
+  dismiss(id: string): void {
+    const j = this.jobs.get(id);
+    if (!j || (j.stage !== "failed" && j.stage !== "done")) return;
+    this.jobs.delete(id);
+    this.sent.delete(id);
+    this.noted.delete(id);
+    try {
+      this.host.progressClose?.(id);
+    } catch {
+      // nothing to close
+    }
+    this.publish();
+  }
+
+  /** Sends a failed install round again. */
+  retry(id: string): Promise<Done<InstallOutcome>> {
+    const s = this.sent.get(id);
+    if (!s) return Promise.reject(new Error("nothing to try again"));
+    return this.fetch(s.item, s.from);
+  }
+
+  private publish(): void {
+    const list = this.current();
+    for (const cb of this.subs) cb(list);
+  }
+
+  /** Downloads a build from the laptop's shelf, then installs it (after any sent before it). */
+  fetch(item: ShelfItem, from: string): Promise<Done<InstallOutcome>> {
+    if (item.size > PACKAGE_MAX) return Promise.reject(new Error("too big for an app"));
+    if (!this.shelf()) return Promise.reject(new Error("the laptop isn't connected"));
+    const was = this.jobs.get(item.id);
     if (
-      [...this.jobs.values()].some(
-        (j) => j.id === item.id && (j.stage === "downloading" || j.stage === "installing"),
-      )
+      was &&
+      (was.stage === "queued" || was.stage === "downloading" || was.stage === "installing")
     )
-      throw new Error(`${item.label} ${item.versionName} is already on its way`);
+      return Promise.reject(new Error(`${item.label} ${item.versionName} is already on its way`));
+    const busy = [...this.jobs.values()].some(
+      (j) => j.stage === "downloading" || j.stage === "installing" || j.stage === "queued",
+    );
+    this.sent.set(item.id, { item, from });
     this.jobs.set(item.id, {
       id: item.id,
       label: item.label,
@@ -185,41 +305,43 @@ export class PhonePackages {
       from,
       size: item.size,
       got: 0,
-      stage: "downloading",
+      stage: busy ? "queued" : "downloading",
+      attempt: 1,
+      seen: false,
       outcome: null,
       message: null,
       at: this.now(),
     });
-    this.set(item.id, {});
-    // Out of the app, a notification says it's coming (in it, the card shows how far).
-    this.host.notify(
-      `Downloading ${item.label} ${item.versionName}`,
-      `From the laptop, for ${from}`,
-    );
+    this.publish();
+    const run = this.line.then(() => this.run(item, from));
+    this.line = run.catch(() => undefined);
+    return run;
+  }
+
+  /** One install: download (again, if it arrives damaged), check, install. */
+  private async run(item: ShelfItem, from: string): Promise<Done<InstallOutcome>> {
+    this.set(item.id, { stage: "downloading" });
+    // Out of the app, its notification shows how far (in it, the strip does).
+    if (!this.host.progress)
+      this.host.notify(
+        `Downloading ${item.label} ${item.versionName}`,
+        `From the laptop, for ${from}`,
+      );
     const dir = await this.host.dir();
     await this.fs.mkdir(dir).catch(() => undefined);
     const path = `${dir}/${item.package}-${item.versionCode}.apk`;
     try {
-      // 1. Download, piece by piece, its progress on the screen.
-      await this.fs.write(path, "");
-      let got = 0;
-      for (let eof = false; !eof; ) {
-        const r = await read(item.id, got, PIECE);
-        await this.fs.append(path, r.data);
-        got += b64Length(r.data);
-        eof = r.eof || got >= item.size;
-        this.set(item.id, { got });
+      let apk: ApkInfo | null = null;
+      for (let attempt = 1; !apk; attempt++) {
+        this.set(item.id, { stage: "downloading", got: 0, attempt });
+        try {
+          apk = await this.download(item, path);
+        } catch (e) {
+          if (!(e instanceof Damaged) || attempt >= TRIES) throw e;
+          this.set(item.id, { message: `${e.message}: downloading it again` });
+        }
       }
-      if (got !== item.size) throw new Error(`downloaded ${got} of ${item.size} bytes: try again`);
-      // 2. Install it, if it's the very build the laptop offered (its hash).
-      this.set(item.id, { stage: "installing" });
-      const info = await this.host.apkInfo(path);
-      const sha = (info as { sha256?: string }).sha256;
-      if (sha && item.sha256 && sha !== item.sha256)
-        throw new Error(
-          "the download doesn't match the build on the laptop (rebuilt meanwhile?): try again",
-        );
-      const apk: ApkInfo = { ...info, size: item.size };
+      this.set(item.id, { stage: "installing", message: null });
       // Android's dialog swiped away without an answer never says so: after
       // 10 minutes it's given up, so the job ends and can be tried again.
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -233,21 +355,56 @@ export class PhonePackages {
           );
         }),
       ]).finally(() => clearTimeout(timer));
+      const ok = ["installed", "updated", "reinstalled"].includes(done.value.outcome);
       this.set(item.id, {
-        stage: ["installed", "updated", "reinstalled"].includes(done.value.outcome)
-          ? "done"
-          : "failed",
+        stage: ok ? "done" : "failed",
         outcome: done.value.outcome,
         message: done.value.message,
       });
+      if (!ok && !this.host.progress)
+        this.host.notify(
+          `${item.label} wasn't installed`,
+          done.value.message ?? "Open ekatva's Apps page to try again",
+        );
       return done;
     } catch (e) {
       this.set(item.id, { stage: "failed", outcome: "failed", message: (e as Error).message });
+      if (!this.host.progress)
+        this.host.notify(`Couldn't install ${item.label}`, (e as Error).message);
       throw e;
     } finally {
       await this.fs.remove(path).catch(() => undefined);
       this.end(item.id);
     }
+  }
+
+  /** Fetches the build piece by piece, then checks it arrived whole: its size, that Android can read it, its hash. */
+  private async download(item: ShelfItem, path: string): Promise<ApkInfo> {
+    const read = this.shelf();
+    if (!read) throw new Error("the laptop isn't connected");
+    await this.fs.write(path, "");
+    let got = 0;
+    for (let eof = false; !eof; ) {
+      const r = await read(item.id, got, PIECE);
+      await this.fs.append(path, r.data);
+      got += b64Length(r.data);
+      eof = r.eof || got >= item.size;
+      this.set(item.id, { got });
+    }
+    if (got !== item.size) throw new Error(`downloaded ${got} of ${item.size} bytes: try again`);
+    const on = await this.fs.stat(path);
+    if (on && on.size !== item.size)
+      throw new Damaged(`the download arrived damaged (${on.size} of ${item.size} bytes)`);
+    let info: Omit<ApkInfo, "size">;
+    try {
+      info = await this.host.apkInfo(path);
+    } catch {
+      throw new Damaged("the download arrived damaged (Android couldn't read it)");
+    }
+    const sha = (info as { sha256?: string }).sha256;
+    if (sha && item.sha256 && sha !== item.sha256)
+      throw new Damaged("the download doesn't match the build on the laptop");
+    return { ...info, size: item.size };
   }
 
   /** The checks, then Android's PackageInstaller; keeps track of what it installed. */
@@ -314,7 +471,8 @@ export class PhonePackages {
     await this.keep([entry, ...list.filter((p) => p.package !== apk.package)]);
     const verb =
       outcome === "installed" ? "Installed" : outcome === "updated" ? "Updated" : "Reinstalled";
-    this.host.notify(`${verb} ${apk.label}`, `${apk.versionName}, from ${from}`);
+    if (!this.host.progress)
+      this.host.notify(`${verb} ${apk.label}`, `${apk.versionName}, from ${from}`);
     return out(outcome, null, `${verb} ${apk.label} ${apk.versionName} on the phone`);
   }
 

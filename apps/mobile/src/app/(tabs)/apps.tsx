@@ -24,6 +24,7 @@ import { errorText } from "../../ui/errors";
 import { Dropdown } from "../../ui/history/tools";
 import { Icon } from "../../ui/icon";
 import { InstalledApps, matches, SORTS, type Sort } from "../../ui/installed-apps";
+import { Installs } from "../../ui/installs";
 import { H2, Item, List, Overlay, Page, Pill, Sheet, Toggle, Txt, toast } from "../../ui/lac";
 import { useApp, useLink } from "../../ui/state";
 import { font, k } from "../../ui/theme";
@@ -174,6 +175,8 @@ export default function Apps() {
           options={SORTS.map((o) => ({ value: o.value, label: o.label }))}
         />
       </View>
+
+      <Installs />
 
       {asks.map((r) => (
         <View key={r.package} style={s.ask}>

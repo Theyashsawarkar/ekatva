@@ -63,7 +63,7 @@ function lines(name: string): Lines {
     async append(line) {
       if (!dir.exists) dir.create({ intermediates: true });
       if (!file.exists) file.create();
-      file.write(`${line}\n`, { append: true });
+      await file.write(`${line}\n`, { append: true });
     },
     async remove() {
       if (file.exists) file.delete();
@@ -131,10 +131,11 @@ const fs: Fs = {
   async write(p, data) {
     const f = new File(uri(p));
     if (!f.exists) f.create({ intermediates: true });
-    f.write(data, { encoding: "base64" });
+    await f.write(data, { encoding: "base64" });
   },
   async append(p, data) {
-    new File(uri(p)).write(data, { encoding: "base64", append: true });
+    // write() is async in this Expo SDK: awaited, or pieces land out of order
+    await new File(uri(p)).write(data, { encoding: "base64", append: true });
   },
   async truncate(p, size) {
     // Copies the part kept, a piece at a time, then swaps it in: never the
@@ -157,7 +158,7 @@ const fs: Fs = {
       to.close();
     }
     f.delete();
-    tmp.move(new File(uri(p)));
+    await tmp.move(new File(uri(p)));
   },
   async mkdir(p) {
     const d = new Directory(uri(p));
@@ -168,12 +169,12 @@ const fs: Fs = {
     if (!n) throw Object.assign(new Error("no such file"), { code: "ENOENT" });
     const parent = new Directory(uri(to.replace(/\/[^/]*$/, "") || "/"));
     if (!parent.exists) parent.create({ intermediates: true });
-    n.move(n instanceof Directory ? new Directory(uri(to)) : new File(uri(to)));
+    await n.move(n instanceof Directory ? new Directory(uri(to)) : new File(uri(to)));
   },
   async copy(from, to) {
     const n = node(from);
     if (!n) throw Object.assign(new Error("no such file"), { code: "ENOENT" });
-    n.copy(n instanceof Directory ? new Directory(uri(to)) : new File(uri(to)));
+    await n.copy(n instanceof Directory ? new Directory(uri(to)) : new File(uri(to)));
   },
   async remove(p) {
     node(p)?.delete();
@@ -312,6 +313,9 @@ const packageHost: PackageHost | undefined = native
       open: (pkg) => (native as NonNullable<typeof native>).openApp(pkg),
       logs: (pkg, lines, crashes) =>
         (native as NonNullable<typeof native>).appLogs(pkg, lines, crashes),
+      progress: (key, title, text, max, now, ongoing) =>
+        native?.installProgress(key, title, text, max, now, ongoing),
+      progressClose: (key) => native?.installProgressClose(key),
       notify(title, text) {
         try {
           native?.showLaptopNotification(

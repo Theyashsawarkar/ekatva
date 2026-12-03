@@ -13,6 +13,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import java.io.File
 import java.security.MessageDigest
@@ -242,4 +243,44 @@ object Installer {
     val complete = context.checkSelfPermission(Manifest.permission.READ_LOGS) == PackageManager.PERMISSION_GRANTED
     return mapOf("text" to text, "complete" to complete)
   }
+
+  // ------------------------------------------------- progress notifications
+  private const val PROGRESS = "ekatva-install-progress"
+
+  /**
+   * One notification per install, updated in place: a bar while it downloads
+   * (`max` > 0), a moving bar while it waits or installs (`max` 0, ongoing),
+   * then how it ended (not ongoing: it can be swiped away). Quiet (low
+   * importance, alerts once). A tap opens ekatva's Apps page.
+   */
+  fun progress(context: Context, key: String, title: String, text: String, max: Int, now: Int, ongoing: Boolean) {
+    val nm = context.getSystemService(NotificationManager::class.java) ?: return
+    if (nm.getNotificationChannel(PROGRESS) == null)
+      nm.createNotificationChannel(
+        NotificationChannel(PROGRESS, "Apps on their way from the laptop", NotificationManager.IMPORTANCE_LOW),
+      )
+    val open = Intent(Intent.ACTION_VIEW, Uri.parse("ekatva://apps"))
+      .setPackage(context.packageName)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    val tap = PendingIntent.getActivity(
+      context, progressId(key), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+    val b = Notification.Builder(context, PROGRESS)
+      .setSmallIcon(if (ongoing) android.R.drawable.stat_sys_download else R.drawable.ic_stat_ekatva)
+      .setContentTitle(title)
+      .setContentText(text)
+      .setContentIntent(tap)
+      .setOnlyAlertOnce(true)
+      .setOngoing(ongoing)
+      .setAutoCancel(!ongoing)
+      .setCategory(Notification.CATEGORY_PROGRESS)
+    if (ongoing) b.setProgress(max.coerceAtLeast(0), now.coerceIn(0, max.coerceAtLeast(0)), max <= 0)
+    nm.notify(progressId(key), b.build())
+  }
+
+  fun progressClose(context: Context, key: String) {
+    context.getSystemService(NotificationManager::class.java)?.cancel(progressId(key))
+  }
+
+  private fun progressId(key: String) = 30_000 + (key.hashCode() and 0xffff)
 }

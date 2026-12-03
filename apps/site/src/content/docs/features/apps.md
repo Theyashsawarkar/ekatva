@@ -151,6 +151,23 @@ and how risky), and you allow it or not.
   from your agents, the apps installed from the laptop, the refused ones, the
   laptop's own apps, and the routes you allowed. Unlink takes effect at once.
 
+## Apps your agents send
+
+An agent's build (`phone_install`, or **Install** on the Apps tab) goes on
+the laptop's app shelf, then the phone downloads and installs it:
+
+- **Every build gets installed**: one at a time, in the order sent (the rest
+  wait). The download is checked before installing (its size, that Android
+  can read it, and its hash against the shelf's) and fetched again, up to
+  three times, if it arrived damaged.
+- **Where it is, at a glance**: a strip above the tab bar on every screen (a
+  ring filling around the app's logo, "Downloading · 42%", how many more are
+  coming), and a notification with a progress bar outside the app, updated in
+  place. Tap either one for the Apps tab.
+- **On their way**, at the top of the Apps tab, lists every install with its
+  progress. One that failed stays there, with **Try again** and **Dismiss**,
+  until you choose; once you've seen how one ended there, the strip lets it go.
+
 ## Building a phone app
 
 Add [`@ekatva/connect`](https://github.com/Theyashsawarkar/ekatva/tree/main/packages/connect)

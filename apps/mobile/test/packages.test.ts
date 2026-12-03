@@ -4,7 +4,9 @@ import { type InstallJob, type PackageHost, PhonePackages } from "../src/core/pa
 import { MemFs } from "./memfs";
 
 /** A pretend Android: made-up apps, a dialog you answer with `answer`. */
-function fake(opts: { answer?: "yes" | "no" } = {}) {
+function fake(opts: { answer?: "yes" | "no"; damaged?: number; progress?: boolean } = {}) {
+  let damaged = opts.damaged ?? 0;
+  const notes: string[] = [];
   const fs = new MemFs();
   const store = new Map<string, string>();
   const kv = {
@@ -22,7 +24,13 @@ function fake(opts: { answer?: "yes" | "no" } = {}) {
   const told: string[] = [];
   const host: PackageHost = {
     dir: async () => "/cache/apks",
-    apkInfo: async () => apk,
+    apkInfo: async () => {
+      if (damaged > 0) {
+        damaged--;
+        throw new Error("not an APK Android can read");
+      }
+      return apk;
+    },
     installed: async (p) => phone.get(p) ?? null,
     install: async () => {
       if (opts.answer === "no") return { ok: false, cancelled: true, message: "" };
@@ -40,6 +48,18 @@ function fake(opts: { answer?: "yes" | "no" } = {}) {
     },
     open: async () => undefined,
     notify: (t) => void told.push(t),
+    ...(opts.progress
+      ? {
+          progress: (
+            _k: string,
+            title: string,
+            text: string,
+            max: number,
+            now: number,
+            ongoing: boolean,
+          ) => void notes.push(`${title} | ${text} | ${ongoing ? `${now}/${max}` : "end"}`),
+        }
+      : {}),
     self: "io.example.ekatva",
     logs: async (p, n, crashes) => ({
       text: `${crashes ? "F crash" : "D hello"} ${p} ${n}\n`,
@@ -73,6 +93,8 @@ function fake(opts: { answer?: "yes" | "no" } = {}) {
   const send = (from = "laptop") => pk.fetch(item(), from);
   return {
     pk,
+    notes,
+    item,
     fs,
     phone,
     told,
@@ -165,5 +187,58 @@ describe("an app's logs, for an agent fixing it", () => {
     );
     expect((await f.pk.logs("io.example.ekatva", 10, false)).complete).toBe(true);
     await expect(f.pk.logs("com.bank.app", 10, false)).rejects.toThrow(/stay on the phone/);
+  });
+});
+
+describe("every app sent gets installed", () => {
+  it("downloads again when the copy arrives damaged, and gives up after three tries", async () => {
+    const f = fake({ damaged: 2 });
+    const done = await f.send();
+    expect(done.value.outcome).toBe("installed");
+    expect(f.reads).toEqual([0, 3, 6, 0, 3, 6, 0, 3, 6]);
+    const g = fake({ damaged: 3 });
+    await expect(g.send()).rejects.toThrow(/arrived damaged/);
+    expect(g.phone.size).toBe(0);
+  });
+
+  it("installs one at a time, in the order sent; the rest wait", async () => {
+    const f = fake();
+    const order: string[] = [];
+    f.pk.watch((jobs) => order.push(jobs.map((j) => `${j.versionName}:${j.stage}`).join(",")));
+    const a = f.send();
+    f.set({ versionName: "1.1", versionCode: 2 });
+    const b = f.pk.fetch(f.item(), "laptop");
+    expect(order.at(-1)).toBe("1.0:downloading,1.1:queued");
+    // (the fake has one APK, so both install 1.1: what matters is the order and that both go in)
+    expect((await a).value.outcome).toBe("installed");
+    expect((await b).value.outcome).toBe("reinstalled");
+    expect(order.some((o) => o === "1.0:done,1.1:downloading")).toBe(true);
+    expect(f.phone.get("dev.example.notes")?.versionName).toBe("1.1");
+    await expect(f.pk.fetch(f.item(), "laptop")).resolves.toBeTruthy();
+  });
+
+  it("keeps a failed install listed until it's tried again or dismissed", async () => {
+    const f = fake({ damaged: 3 });
+    let jobs: InstallJob[] = [];
+    f.pk.watch((j) => {
+      jobs = j;
+    });
+    await expect(f.send()).rejects.toThrow();
+    expect(jobs.map((j) => j.stage)).toEqual(["failed"]);
+    f.pk.acknowledge();
+    expect(jobs[0]?.seen).toBe(true);
+    expect((await f.pk.retry(jobs[0]!.id)).value.outcome).toBe("installed");
+    expect(jobs[0]?.stage).toBe("done");
+    f.pk.dismiss(jobs[0]!.id);
+    expect(jobs).toEqual([]);
+  });
+
+  it("shows its progress in one notification, updated in place, then how it ended", async () => {
+    const f = fake({ progress: true });
+    await f.send("Claude Code");
+    expect(f.notes[0]).toBe("Downloading Notes 1.0 | 0.0 of 0.0 MB · 0% | 0/100");
+    expect(f.notes).toContain("Installing Notes 1.0 | Android may ask you | 0/0");
+    expect(f.notes.at(-1)).toBe("Installed Notes 1.0 | From Claude Code | end");
+    expect(f.told).toEqual([]);
   });
 });

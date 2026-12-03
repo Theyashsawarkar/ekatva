@@ -313,6 +313,10 @@ class EkatvaPhoneModule : Module() {
 
     // Apps from the laptop (Installer.kt): read an APK, install, uninstall, open, its logs.
     AsyncFunction("apkInfo") { path: String -> Installer.apkInfo(context, path) }
+    Function("installProgress") { key: String, title: String, text: String, max: Int, now: Int, ongoing: Boolean ->
+      Installer.progress(context, key, title, text, max, now, ongoing)
+    }
+    Function("installProgressClose") { key: String -> Installer.progressClose(context, key) }
     Function("appInstalled") { pkg: String -> Installer.installed(context, pkg) }
     AsyncFunction("installApk") { path: String, label: String, promise: Promise ->
       Installer.useActivity { appContext.currentActivity }
