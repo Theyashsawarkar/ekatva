@@ -136,7 +136,10 @@ export class DesktopService {
       ]);
       const mono = Number(out.trim()) / 1000;
       const now = this.d.now();
-      return { id: mine.session, since: mono > 0 ? Math.round(now - (this.d.uptimeMs() - mono)) : now };
+      return {
+        id: mine.session,
+        since: mono > 0 ? Math.round(now - (this.d.uptimeMs() - mono)) : now,
+      };
     } catch {
       return { id: mine.session, since: this.d.now() };
     }
