@@ -17,7 +17,8 @@
       "!**/android/build",
       "!**/*.html",
       "!**/*.md",
-      "!pnpm-lock.yaml"
+      "!pnpm-lock.yaml",
+      "!docs/assets"
     ]
   },
   "formatter": {
