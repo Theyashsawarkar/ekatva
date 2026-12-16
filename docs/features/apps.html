@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Apps through ekatva · ekatva</title>
+<meta name="description" content="Any Vayu app on the phone talks to any Vayu app on the laptop, over ekatva&#x27;s one encrypted link.">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="Apps through ekatva · ekatva">
+<meta property="og:description" content="Any Vayu app on the phone talks to any Vayu app on the laptop, over ekatva&#x27;s one encrypted link.">
+<meta property="og:image" content="https://ekatva.theyashsawarkar.dev/assets/tour/poster.webp">
+<link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/tiro-vayu.woff2" as="font" type="font/woff2" crossorigin>
+<script>/* the page waits, hidden, for its fonts (home.js then adds "ready"); if that never comes, show it anyway */
+document.documentElement.classList.add("js");setTimeout(function(){document.documentElement.classList.add("ready")},2500)</script>
+<link rel="stylesheet" href="../assets/home.css">
+<script src="../assets/home.js" defer></script>
+</head>
+<body id="top">
+<canvas class="breeze" aria-hidden="true"></canvas>
+<header class="doc-head wrap">
+  <a class="brand" href="../index.html" aria-label="ekatva, home"><img class="logo tile" src="../assets/logo.svg" alt="" width="56" height="56"><span aria-hidden="true">ekatva</span></a>
+  <h1>Apps through ekatva</h1>
+  <p class="sub">Any Vayu app on the phone talks to any Vayu app on the laptop, over ekatva's one encrypted link.</p>
+</header>
+<main class="doc wrap">
+  <nav class="toc glass" aria-label="On this page"><p>On this page</p><a href="#what-an-app-can-send" class="l2">What an app can send</a><a href="#link-an-app-once" class="l2">Link an app once</a><a href="#one-app-using-another" class="l2">One app using another</a><a href="#who-may-reach-what" class="l2">Who may reach what</a><a href="#see-them" class="l2">See them</a><a href="#building-a-laptop-app" class="l2">Building a laptop app</a><a href="#on-the-phone" class="l2">On the phone</a><a href="#apps-your-agents-send" class="l2">Apps your agents send</a><a href="#building-a-phone-app" class="l2">Building a phone app</a></nav>
+  <article class="prose"><p>ekatva is the road between your devices for every Vayu app, not only its own. nāda on the phone can reach nāda on the laptop, vāgdevī can reach darshan, and a new app gets the other device with no networking code of its own: no pairing, no tunnel, no keys.</p>
+<pre class="code" data-lang=""><code> phone app ⇄ ekatva (phone) ══ encrypted link ══ ekatva service ⇄ laptop app</code></pre>
+<p>The link is the one you already have: on the same Wi-Fi, or from anywhere through the tunnel. Everything on it is end-to-end encrypted.</p>
+<h2 id="what-an-app-can-send"><a class="anchor" href="#what-an-app-can-send">#</a>What an app can send</h2>
+<div class="table"><table><thead><tr><th></th><th>What it is</th></tr></thead><tbody><tr><td><strong>A call</strong></td><td>A method on the other side's app, one answer back. If the app isn't running, or doesn't answer within 15 seconds, the caller is told so in words ("nāda isn't running on the laptop").</td></tr><tr><td><strong>An event</strong></td><td>Fire and forget. With <code>keep</code> (up to a day), an event for an app that isn't running waits and arrives when it starts (at most 200 per app).</td></tr></tbody></table></div>
+<p>Bodies are JSON, up to 1 MB. A call can also <strong>carry files</strong> (a song, a book; 16 at most, 4 GB each): ekatva moves them first, encrypted like the rest, and the app gets its own copies.</p>
+<h2 id="link-an-app-once"><a class="anchor" href="#link-an-app-once">#</a>Link an app once</h2>
+<p>Each side has one hub: ekatva's service on the laptop (Darpaṇa is its screen) and the ekatva app on the phone. An app asks its own hub to link, you accept once, and it stays linked.</p>
+<ul><li><strong>On the laptop</strong> an app asks the first time it runs. Darpaṇa's <strong>Apps</strong> page (<code>Space g a</code>) shows it with the program that asked: <strong>Accept</strong> or <strong>Refuse</strong> (or <code>ekatva apps accept nada</code>). Accepted, every phone paired then may use it.</li><li><strong>On the phone</strong> you start it, from the app's own settings ("Link with ekatva"); ekatva asks for your fingerprint. Opening an app asks nothing.</li></ul>
+<h2 id="one-app-using-another"><a class="anchor" href="#one-app-using-another">#</a>One app using another</h2>
+<p>An app reaches its own other half with nothing more to allow (nāda reaches nāda). Reaching a <strong>different</strong> app is a <strong>route</strong>: an agent putting a book into vāgdevī on your phone, say. You're asked once, where the caller is (Darpaṇa or ekatva): <strong>Allow always</strong>, <strong>Just this once</strong> or <strong>Refuse</strong>. A method its app marks high risk is asked about every time, and no answer within a minute is a no.</p>
+<pre class="code" data-lang="sh"><code>ekatva apps call phone:vagdevi addBook &#x27;{&quot;title&quot;:&quot;Monsoon Letters&quot;}&#x27; --file book.epub</code></pre>
+<p>AI agents have <code>apps_list</code> and <code>apps_call</code> in ekatva's MCP server. On the laptop a route is consent, not a wall: a program running as you (an agent with a shell, too) can already do what you can, including run that command as you.</p>
+<h2 id="who-may-reach-what"><a class="anchor" href="#who-may-reach-what">#</a>Who may reach what</h2>
+<p>Nothing reaches an app until you allow it:</p>
+<ul><li>A phone needs <strong><code>apps</code></strong> (it may use laptop apps at all) and, for each app, <strong><code>app:&lt;id&gt;</code></strong>. Accepting an app gives both to the phones paired then; Darpaṇa has a switch per phone (a phone paired later starts off), and taking it back stops the very next call.</li><li>Each app declares itself in a <strong>manifest</strong>: its methods and events, why it wants each, and how risky each is. That's what you see when you grant it.</li><li>Every call and event is in the action log under the device that sent it ("Pixel 8: nāda: play"), except methods the manifest marks <code>log: false</code> (reads polled often, like a status).</li><li>Each device has a rate limit per app (60 a minute unless the manifest says otherwise).</li></ul>
+<p>On the laptop, an app talks to ekatva over its local socket, which only your user can open. A program running as you is trusted as you are (it could already do anything ekatva can), so on the laptop what matters is which <strong>phones</strong> may reach an app.</p>
+<h2 id="see-them"><a class="anchor" href="#see-them">#</a>See them</h2>
+<pre class="code" data-lang="sh"><code>ekatva apps                       # the laptop&#x27;s apps (and which phones may reach each), and the phone&#x27;s
+ekatva apps call phone:nada queue # call the phone&#x27;s nāda, as you</code></pre>
+<h2 id="building-a-laptop-app"><a class="anchor" href="#building-a-laptop-app">#</a>Building a laptop app</h2>
+<p><strong>Python</strong>: one file, the standard library only: <a href="https://github.com/Theyashsawarkar/ekatva/blob/main/clients/python/ekatva_app.py"><code>clients/python/ekatva_app.py</code></a>.</p>
+<pre class="code" data-lang="python"><code>from ekatva_app import App
+
+app = App({
+    &quot;id&quot;: &quot;nada&quot;, &quot;name&quot;: &quot;nāda&quot;, &quot;version&quot;: &quot;1&quot;,
+    &quot;methods&quot;: [
+        {&quot;name&quot;: &quot;play&quot;, &quot;why&quot;: &quot;Play and pause the laptop&#x27;s music&quot;},
+        {&quot;name&quot;: &quot;status&quot;, &quot;why&quot;: &quot;What&#x27;s playing&quot;, &quot;log&quot;: False},
+    ],
+    &quot;events&quot;: [{&quot;name&quot;: &quot;handoff&quot;, &quot;why&quot;: &quot;Continue what the phone was playing&quot;}],
+})
+
+@app.on(&quot;play&quot;)
+def play(inp, sender):            # sender: {&quot;key&quot;: ..., &quot;name&quot;: &quot;Pixel 8&quot;}
+    return {&quot;playing&quot;: True}      # raise to answer with an error, in words
+
+@app.on_event(&quot;handoff&quot;)
+def handoff(data, sender, at):
+    ...
+
+app.start()                       # asks to link, and reconnects by itself
+app.call(&quot;queue&quot;)                 # the phone&#x27;s nāda (blocks: never on a UI thread)</code></pre>
+<p><strong>TypeScript</strong>: <code>@ekatva/app</code>:</p>
+<pre class="code" data-lang="ts"><code>import { connectApp } from &quot;@ekatva/app&quot;;
+
+const app = connectApp({ id: &quot;nada&quot;, name: &quot;nāda&quot;, version: &quot;1&quot;,
+  methods: [{ name: &quot;play&quot;, why: &quot;Play and pause the laptop&#x27;s music&quot; }] });
+app.on(&quot;play&quot;, async (input, from) =&gt; ({ playing: true }));
+await app.call({ method: &quot;queue&quot; });  // the phone&#x27;s nāda</code></pre>
+<p>The smallest whole example is <a href="https://github.com/Theyashsawarkar/ekatva/blob/main/examples/echo/echo.py"><code>examples/echo/echo.py</code></a>: run it, accept it, and <code>ekatva apps</code> shows it online.</p>
+<p>An app is registered while it's connected; a second copy under the same id replaces the first. Apps seen once are remembered, so you can grant one to a phone while it isn't running.</p>
+<h2 id="on-the-phone"><a class="anchor" href="#on-the-phone">#</a>On the phone</h2>
+<p>A phone app talks to ekatva through an Android service, never over the network. When you link one, ekatva shows what it wants (each method, why, and how risky), and you allow it or not.</p>
+<ul><li><strong>Your answer is pinned</strong> to the app's package, its signing certificate and its id. A re-signed copy, or another app under the same name, is refused; every message is checked, not only the first.</li><li>Linking an app lets the laptop reach it (it turns on <strong>The phone's apps</strong>); a switch per app takes that back.</li><li>Files are handed over as Android file descriptors: an app gets the files of its own calls and can open nothing else of ekatva's.</li><li>The phone's <strong>Apps</strong> tab shows it all, under one search and sort: an app waiting to link (Allow or Refuse right there), the linked apps as tiles (tap one to unlink it, or to choose whether the laptop may reach it), new builds from your agents, the apps installed from the laptop, the refused ones, the laptop's own apps, and the routes you allowed. Unlink takes effect at once.</li></ul>
+<h2 id="apps-your-agents-send"><a class="anchor" href="#apps-your-agents-send">#</a>Apps your agents send</h2>
+<p>An agent's build (<code>phone_install</code>, or <strong>Install</strong> on the Apps tab) goes on the laptop's app shelf, then the phone downloads and installs it:</p>
+<ul><li><strong>Every build gets installed</strong>: one at a time, in the order sent (the rest wait). The download is checked before installing (its size, that Android can read it, and its hash against the shelf's) and fetched again, up to three times, if it arrived damaged.</li><li><strong>Where it is, at a glance</strong>: a strip above the tab bar on every screen (a ring filling around the app's logo, "Downloading · 42%", how many more are coming), and a notification with a progress bar outside the app, updated in place. Tap either one for the Apps tab.</li><li><strong>On their way</strong>, at the top of the Apps tab, lists every install with its progress. One that failed stays there, with <strong>Try again</strong> and <strong>Dismiss</strong>, until you choose; once you've seen how one ended there, the strip lets it go.</li></ul>
+<h2 id="building-a-phone-app"><a class="anchor" href="#building-a-phone-app">#</a>Building a phone app</h2>
+<p>Add <a href="https://github.com/Theyashsawarkar/ekatva/tree/main/packages/connect"><code>@ekatva/connect</code></a> (an Expo module, Android):</p>
+<pre class="code" data-lang="ts"><code>import { connectEkatva } from &quot;@ekatva/connect&quot;;
+
+const ekatva = connectEkatva({ id: &quot;nada&quot;, name: &quot;nāda&quot;, version: &quot;1&quot;,
+  methods: [{ name: &quot;status&quot;, why: &quot;Tell the laptop what the phone is playing&quot;, log: false }],
+  events: [{ name: &quot;handoff&quot;, why: &quot;Carry on with what the laptop was playing&quot; }] });
+
+ekatva.onStatus((status, why) =&gt; { /* &quot;unlinked&quot;: show your button; &quot;allowed&quot;: go */ });
+ekatva.link();                                // your &quot;Link with ekatva&quot; button
+await ekatva.call(&quot;play&quot;);                    // nāda on the laptop
+ekatva.on(&quot;status&quot;, () =&gt; ({ title: &quot;…&quot; }));  // the laptop asks this app</code></pre>
+<p><strong>Linked from a local ekatva checkout</strong> (<code>&quot;@ekatva/connect&quot;: &quot;link:../ekatva/packages/connect&quot;</code>)? Then Metro would take <code>expo</code> and <code>react-native</code> from that checkout too: a second React Native in your bundle, and the app stops answering touches. Make packages from outside your app take their dependencies from it, in <code>metro.config.js</code>:</p>
+<pre class="code" data-lang="js"><code>const root = __dirname + path.sep;   // the folder that holds your node_modules
+const here = path.join(__dirname, &quot;index.js&quot;);
+const resolve = config.resolver.resolveRequest;
+config.resolver.resolveRequest = (context, name, platform) =&gt; {
+  const outside = !context.originModulePath.startsWith(root);
+  const bare = !name.startsWith(&quot;.&quot;) &amp;&amp; !path.isAbsolute(name);
+  const ctx = outside &amp;&amp; bare ? { ...context, originModulePath: here } : context;
+  return (resolve ?? ctx.resolveRequest)(ctx, name, platform);
+};</code></pre>
+<p>Installed from GitHub instead, it lives in your <code>node_modules</code> and needs nothing.</p>
+<p>Its status says why it can't reach the laptop, in words: ekatva isn't installed, isn't open, is asking you, wasn't allowed, or the laptop isn't connected. Keep the app working without it. The smallest example is <a href="https://github.com/Theyashsawarkar/ekatva/tree/main/examples/echo-phone"><code>examples/echo-phone</code></a>.</p>
+<p><strong>Kotlin or Java</strong>: copy one file, <a href="https://github.com/Theyashsawarkar/ekatva/blob/main/clients/android/EkatvaClient.kt"><code>clients/android/EkatvaClient.kt</code></a> (Android and <code>org.json</code> only; <code>@ekatva/connect</code> is built on it).</p>
+<p><strong>Flutter</strong>: <a href="https://github.com/Theyashsawarkar/ekatva/tree/main/clients/flutter/ekatva_connect"><code>clients/flutter/ekatva_connect</code></a>, the same on top of that file.</p></article>
+</main>
+<footer class="signoff">
+  <p class="sig">— Yash</p>
+  <p class="note">Thanks for looking. ekatva is one of the tools I use every day in Vayu, and it's free and open source: use it on its own, or with the whole desktop.</p>
+  <div class="row">
+    <span class="small">© 2026 · <a href="https://theyashsawarkar.dev/">Yash Sawarkar</a> · part of <a href="https://vayu.theyashsawarkar.dev/">Vayu</a> · MIT licence</span>
+    <nav class="links" aria-label="Project">
+      <a class="fl gh" href="https://github.com/Theyashsawarkar/ekatva" aria-label="GitHub"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg></span><span class="lb" aria-hidden="true"><span class="t">GitHub</span></span></a>
+      <a class="fl rel" href="https://github.com/Theyashsawarkar/ekatva/releases" aria-label="Releases"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Releases</span></span></a>
+      <a class="fl bug" href="https://github.com/Theyashsawarkar/ekatva/issues" aria-label="Report a problem"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6.5V5a4 4 0 0 1 8 0v1.5"/><rect x="6" y="6.5" width="12" height="13" rx="6"/><path d="M12 11v8.5M3 12h3M18 12h3M4 7l2.5 1.5M20 7l-2.5 1.5M4 18l2.5-1.5M20 18l-2.5-1.5"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Report a problem</span></span></a>
+    </nav>
+  </div>
+</footer>
+<nav class="dock" aria-label="Sections">
+  <a class="home" href="../index.html#top" aria-label="ekatva, to the top"><img src="../assets/logo.svg" alt="" width="34" height="34"></a>
+  <div class="tabs">
+    <a href="../index.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="M10 9.5v5l4.5-2.5Z" fill="currentColor"/></svg><span class="lb">Home</span></a>
+    <a href="../guide.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Guide</span></a>
+    <a href="../changelog.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg><span class="lb">Changelog</span></a>
+    <a href="../adr/index.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h8l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1-1.5Z"/><path d="M14 3.5V8h4M8.5 12.5h7M8.5 16h5"/></svg><span class="lb">Decisions</span></a>
+    <a href="../handbook.html" class="on" aria-current="page"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Handbook</span></a>
+    <a href="https://github.com/Theyashsawarkar/ekatva"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg><span class="lb">GitHub</span></a>
+  </div>
+</nav>
+</body>
+</html>

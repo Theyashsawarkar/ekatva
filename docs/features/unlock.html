@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Unlock from the phone · ekatva</title>
+<meta name="description" content="Unlock the laptop&#x27;s lock screen with your fingerprint, from anywhere.">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="Unlock from the phone · ekatva">
+<meta property="og:description" content="Unlock the laptop&#x27;s lock screen with your fingerprint, from anywhere.">
+<meta property="og:image" content="https://ekatva.theyashsawarkar.dev/assets/tour/poster.webp">
+<link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/tiro-vayu.woff2" as="font" type="font/woff2" crossorigin>
+<script>/* the page waits, hidden, for its fonts (home.js then adds "ready"); if that never comes, show it anyway */
+document.documentElement.classList.add("js");setTimeout(function(){document.documentElement.classList.add("ready")},2500)</script>
+<link rel="stylesheet" href="../assets/home.css">
+<script src="../assets/home.js" defer></script>
+</head>
+<body id="top">
+<canvas class="breeze" aria-hidden="true"></canvas>
+<header class="doc-head wrap">
+  <a class="brand" href="../index.html" aria-label="ekatva, home"><img class="logo tile" src="../assets/logo.svg" alt="" width="56" height="56"><span aria-hidden="true">ekatva</span></a>
+  <h1>Unlock from the phone</h1>
+  <p class="sub">Unlock the laptop's lock screen with your fingerprint, from anywhere.</p>
+</header>
+<main class="doc wrap">
+  <nav class="toc glass" aria-label="On this page"><p>On this page</p><a href="#what-the-laptop-does-with-it" class="l2">What the laptop does with it</a><a href="#turning-it-on" class="l2">Turning it on</a><a href="#before-youve-logged-in" class="l2">Before you&#x27;ve logged in</a></nav>
+  <article class="prose"><p>When the laptop is locked, Home's <strong>Lock</strong> tile turns into <strong>Unlock</strong>.</p>
+<ul><li><strong>The first time</strong>, type the laptop's password on the phone. ekatva types it into the lock screen (swaylock) as a keyboard would, and the laptop checks it with its own password check (PAM), exactly as if you'd typed it there.</li><li><strong>Remember it</strong> (on by default) keeps the password in the phone's vault, sealed by the same keystore key as ekatva's own keys: after that, Unlock is one touch of the fingerprint (or the phone's screen lock).</li><li><strong>A saved password the laptop refuses is forgotten at once</strong> and never tried again: three wrong passwords lock your account on the laptop for 10 minutes (faillock).</li></ul>
+<h2 id="what-the-laptop-does-with-it"><a class="anchor" href="#what-the-laptop-does-with-it">#</a>What the laptop does with it</h2>
+<p>The password reaches the laptop over the encrypted link, goes to <code>ydotool</code> on its standard input (never on a command line, where other programs could read it), and is gone after that one try. It's never stored on the laptop, and the action log records the unlock with the password as <code>[redacted]</code>.</p>
+<h2 id="turning-it-on"><a class="anchor" href="#turning-it-on">#</a>Turning it on</h2>
+<p>Unlock is its own capability, <strong>critical</strong> like a terminal or root: off on every pairing until you grant it, and left out of the "everything but root" preset.</p>
+<pre class="code" data-lang="sh"><code>ekatva grant &quot;&lt;your phone&gt;&quot; unlock</code></pre>
+<p>It needs ydotool's daemon (<code>ydotoold</code>), the same one the trackpad uses.</p>
+<h2 id="before-youve-logged-in"><a class="anchor" href="#before-youve-logged-in">#</a>Before you've logged in</h2>
+<p>After a reboot the laptop is at the login screen, and ekatva (a part of your session) isn't running yet, so Unlock can't reach it. With <a href="https://github.com/Theyashsawarkar/ekatva/blob/main/link/">ekatva-link</a> installed, the phone can log in from there too, with the same saved password.</p>
+<p>Home then shows what the laptop's screen shows, as text: the login box, with your name and its battery. <strong>Slide to log in</strong> (a slide, so a pocket can't), then touch the fingerprint sensor.</p>
+<p>Logging in isn't done until the desktop is up. The phone follows it, password checked, session opened, desktop starting, and says so on the laptop's screen too. If no desktop answers within 45 seconds, it says the desktop didn't start, shows sway's last log lines, and offers:</p>
+<ul><li><strong>Start the desktop</strong>: stops the stuck sway and starts it again in the same session (for logins from the phone; this second try logs sway's debug output, <code>journalctl -t sway</code>). Needs the "Unlock the laptop" permission.</li><li><strong>Log out</strong>: back to the login screen. <strong>Restart</strong>: the whole laptop. Both need the power permission.</li></ul>
+<p>Where sway was stuck, 40 seconds in, is in the journal: <code>journalctl -t ekatva-session</code>.</p></article>
+</main>
+<footer class="signoff">
+  <p class="sig">— Yash</p>
+  <p class="note">Thanks for looking. ekatva is one of the tools I use every day in Vayu, and it's free and open source: use it on its own, or with the whole desktop.</p>
+  <div class="row">
+    <span class="small">© 2026 · <a href="https://theyashsawarkar.dev/">Yash Sawarkar</a> · part of <a href="https://vayu.theyashsawarkar.dev/">Vayu</a> · MIT licence</span>
+    <nav class="links" aria-label="Project">
+      <a class="fl gh" href="https://github.com/Theyashsawarkar/ekatva" aria-label="GitHub"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg></span><span class="lb" aria-hidden="true"><span class="t">GitHub</span></span></a>
+      <a class="fl rel" href="https://github.com/Theyashsawarkar/ekatva/releases" aria-label="Releases"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Releases</span></span></a>
+      <a class="fl bug" href="https://github.com/Theyashsawarkar/ekatva/issues" aria-label="Report a problem"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6.5V5a4 4 0 0 1 8 0v1.5"/><rect x="6" y="6.5" width="12" height="13" rx="6"/><path d="M12 11v8.5M3 12h3M18 12h3M4 7l2.5 1.5M20 7l-2.5 1.5M4 18l2.5-1.5M20 18l-2.5-1.5"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Report a problem</span></span></a>
+    </nav>
+  </div>
+</footer>
+<nav class="dock" aria-label="Sections">
+  <a class="home" href="../index.html#top" aria-label="ekatva, to the top"><img src="../assets/logo.svg" alt="" width="34" height="34"></a>
+  <div class="tabs">
+    <a href="../index.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="M10 9.5v5l4.5-2.5Z" fill="currentColor"/></svg><span class="lb">Home</span></a>
+    <a href="../guide.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Guide</span></a>
+    <a href="../changelog.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg><span class="lb">Changelog</span></a>
+    <a href="../adr/index.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h8l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1-1.5Z"/><path d="M14 3.5V8h4M8.5 12.5h7M8.5 16h5"/></svg><span class="lb">Decisions</span></a>
+    <a href="../handbook.html" class="on" aria-current="page"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Handbook</span></a>
+    <a href="https://github.com/Theyashsawarkar/ekatva"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg><span class="lb">GitHub</span></a>
+  </div>
+</nav>
+</body>
+</html>

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cryptography · ekatva</title>
+<meta name="description" content="Noise XX on audited pure-JS primitives, the same code on both devices.">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="Cryptography · ekatva">
+<meta property="og:description" content="Noise XX on audited pure-JS primitives, the same code on both devices.">
+<meta property="og:image" content="https://ekatva.theyashsawarkar.dev/assets/tour/poster.webp">
+<link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/tiro-vayu.woff2" as="font" type="font/woff2" crossorigin>
+<script>/* the page waits, hidden, for its fonts (home.js then adds "ready"); if that never comes, show it anyway */
+document.documentElement.classList.add("js");setTimeout(function(){document.documentElement.classList.add("ready")},2500)</script>
+<link rel="stylesheet" href="../assets/home.css">
+<script src="../assets/home.js" defer></script>
+</head>
+<body id="top">
+<canvas class="breeze" aria-hidden="true"></canvas>
+<header class="doc-head wrap">
+  <a class="brand" href="../index.html" aria-label="ekatva, home"><img class="logo tile" src="../assets/logo.svg" alt="" width="56" height="56"><span aria-hidden="true">ekatva</span></a>
+  <h1>Cryptography</h1>
+  <p class="sub">Noise XX on audited pure-JS primitives, the same code on both devices.</p>
+</header>
+<main class="doc wrap">
+  <nav class="toc glass" aria-label="On this page"><p>On this page</p><a href="#the-pattern" class="l2">The pattern</a><a href="#the-transport" class="l2">The transport</a><a href="#the-emoji" class="l2">The emoji</a></nav>
+  <article class="prose"><div class="table"><table><thead><tr><th></th><th></th></tr></thead><tbody><tr><td>Handshake</td><td><strong>Noise_XX_25519_ChaChaPoly_BLAKE2b</strong>, prologue <code>ekatva/1</code></td></tr><tr><td>Key agreement</td><td>X25519</td></tr><tr><td>Encryption</td><td>ChaCha20-Poly1305 (IETF), 64-bit counter nonces</td></tr><tr><td>Hash</td><td>BLAKE2b-512 (HKDF and the transcript), BLAKE2b-256 for the log</td></tr><tr><td>Library</td><td><a href="https://paulmillr.com/noble/">@noble</a> curves, ciphers and hashes: audited, pure JavaScript</td></tr></tbody></table></div>
+<p>The same code runs in Node (the daemon) and React Native (Hermes): there's no native crypto to build or to differ between platforms.</p>
+<p><strong>Interoperability is tested</strong>: the test suite runs our handshake against an independent implementation (holepunch's <code>noise-handshake</code>, on libsodium) in both roles and checks the handshake hash and transport keys byte for byte.</p>
+<h2 id="the-pattern"><a class="anchor" href="#the-pattern">#</a>The pattern</h2>
+<pre class="code" data-lang=""><code>XX:  -&gt; e
+     &lt;- e, ee, s, es
+     -&gt; s, se</code></pre>
+<p>The phone initiates. XX sends both static keys encrypted, and each side checks the other's against what it expects: the laptop's key from the QR or from pairing; the phone's from the paired list (or a valid token when pairing).</p>
+<h2 id="the-transport"><a class="anchor" href="#the-transport">#</a>The transport</h2>
+<p>After the handshake, each WebSocket frame is one Noise message (at most 64 KiB, enforced by the server). Inside: a port byte (control, the laptop's API, the phone's API, streams), a "more" flag for larger messages (reassembled up to 16 MB), and the payload. A frame that fails to decrypt closes the session for good: nonces never resynchronise. Keepalive pings run every 20 seconds.</p>
+<h2 id="the-emoji"><a class="anchor" href="#the-emoji">#</a>The emoji</h2>
+<p><code>blake2b(&quot;ekatva/sas/1&quot; ‖ handshake hash)</code>, 24 bits, as 4 of 64 emoji.</p></article>
+</main>
+<footer class="signoff">
+  <p class="sig">— Yash</p>
+  <p class="note">Thanks for looking. ekatva is one of the tools I use every day in Vayu, and it's free and open source: use it on its own, or with the whole desktop.</p>
+  <div class="row">
+    <span class="small">© 2026 · <a href="https://theyashsawarkar.dev/">Yash Sawarkar</a> · part of <a href="https://vayu.theyashsawarkar.dev/">Vayu</a> · MIT licence</span>
+    <nav class="links" aria-label="Project">
+      <a class="fl gh" href="https://github.com/Theyashsawarkar/ekatva" aria-label="GitHub"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg></span><span class="lb" aria-hidden="true"><span class="t">GitHub</span></span></a>
+      <a class="fl rel" href="https://github.com/Theyashsawarkar/ekatva/releases" aria-label="Releases"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Releases</span></span></a>
+      <a class="fl bug" href="https://github.com/Theyashsawarkar/ekatva/issues" aria-label="Report a problem"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6.5V5a4 4 0 0 1 8 0v1.5"/><rect x="6" y="6.5" width="12" height="13" rx="6"/><path d="M12 11v8.5M3 12h3M18 12h3M4 7l2.5 1.5M20 7l-2.5 1.5M4 18l2.5-1.5M20 18l-2.5-1.5"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Report a problem</span></span></a>
+    </nav>
+  </div>
+</footer>
+<nav class="dock" aria-label="Sections">
+  <a class="home" href="../index.html#top" aria-label="ekatva, to the top"><img src="../assets/logo.svg" alt="" width="34" height="34"></a>
+  <div class="tabs">
+    <a href="../index.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="M10 9.5v5l4.5-2.5Z" fill="currentColor"/></svg><span class="lb">Home</span></a>
+    <a href="../guide.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Guide</span></a>
+    <a href="../changelog.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg><span class="lb">Changelog</span></a>
+    <a href="../adr/index.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h8l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1-1.5Z"/><path d="M14 3.5V8h4M8.5 12.5h7M8.5 16h5"/></svg><span class="lb">Decisions</span></a>
+    <a href="../handbook.html" class="on" aria-current="page"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Handbook</span></a>
+    <a href="https://github.com/Theyashsawarkar/ekatva"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg><span class="lb">GitHub</span></a>
+  </div>
+</nav>
+</body>
+</html>

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Development · ekatva</title>
+<meta name="description" content="The monorepo, the tests, and the rules.">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="Development · ekatva">
+<meta property="og:description" content="The monorepo, the tests, and the rules.">
+<meta property="og:image" content="https://ekatva.theyashsawarkar.dev/assets/tour/poster.webp">
+<link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/tiro-vayu.woff2" as="font" type="font/woff2" crossorigin>
+<script>/* the page waits, hidden, for its fonts (home.js then adds "ready"); if that never comes, show it anyway */
+document.documentElement.classList.add("js");setTimeout(function(){document.documentElement.classList.add("ready")},2500)</script>
+<link rel="stylesheet" href="../assets/home.css">
+<script src="../assets/home.js" defer></script>
+</head>
+<body id="top">
+<canvas class="breeze" aria-hidden="true"></canvas>
+<header class="doc-head wrap">
+  <a class="brand" href="../index.html" aria-label="ekatva, home"><img class="logo tile" src="../assets/logo.svg" alt="" width="56" height="56"><span aria-hidden="true">ekatva</span></a>
+  <h1>Development</h1>
+  <p class="sub">The monorepo, the tests, and the rules.</p>
+</header>
+<main class="doc wrap">
+  <nav class="toc glass" aria-label="On this page"><p>On this page</p><a href="#layout" class="l2">Layout</a><a href="#rules" class="l2">Rules</a><a href="#the-development-build" class="l2">The development build</a><a href="#the-phone-apps-release-build" class="l2">The phone app&#x27;s release build</a></nav>
+  <article class="prose"><pre class="code" data-lang="sh"><code>pnpm install
+pnpm build        # every package, in order (Turborepo)
+pnpm test         # vitest, everywhere
+pnpm typecheck
+pnpm lint         # Biome
+pnpm --filter @ekatva/site dev   # this website</code></pre>
+<h2 id="layout"><a class="anchor" href="#layout">#</a>Layout</h2>
+<pre class="code" data-lang=""><code>apps/daemon     the laptop service and the CLI (Node)
+apps/mobile     the phone app (React Native, Expo)
+apps/site       this website (Astro, Starlight)
+packages/link       Noise, the encrypted channel, pairing
+packages/protocol   capabilities, the tRPC contract, the action log
+packages/config     tsconfig</code></pre>
+<p>The laptop's window is a <a href="https://github.com/Theyashsawarkar/vyom">Vyom</a> popup in its own repo, <a href="https://github.com/Theyashsawarkar/darpana">Darpaṇa</a>: a client of the daemon's socket, like the CLI.</p>
+<h2 id="rules"><a class="anchor" href="#rules">#</a>Rules</h2>
+<ul><li>TypeScript everywhere; the only exception is small Expo native modules for Android APIs JavaScript can't reach.</li><li>Every feature is a capability, off until granted, checked on every call.</li><li>Never log keys, tokens or passwords.</li><li>Every change has a CHANGELOG entry, and docs here when behaviour changes.</li><li>Tests never touch your real screen, speakers, keyring or tmux sessions: the daemon's tests use a private tmux server (<code>tmux -L</code>), scratch homes and fake system hosts.</li><li>The real event sources (<code>wl-paste --watch</code>, MPRIS signals through <code>dbus-monitor</code>) are tested in a private session: <code>pnpm --filter @ekatva/daemon test:session</code> starts its own D-Bus (<code>dbus-run-session</code>), its own <code>XDG_RUNTIME_DIR</code> and a headless sway, with a made-up MPRIS player (<code>test/session/fakeplayer.py</code>). Plain <code>pnpm test</code> skips them.</li></ul>
+<h2 id="the-development-build"><a class="anchor" href="#the-development-build">#</a>The development build</h2>
+<p><code>apps/mobile/scripts/build-apk.sh --dev</code> builds a development app (hot reload from Metro, <code>adb reverse tcp:8081 tcp:8081</code>). It is its own app, <code>io.github.theyashsawarkar.ekatva.dev</code>, signed with the debug key only and paired on its own: a debuggable build can never replace, or pose as, the release app. Don't keep it on the phone you use.</p>
+<h2 id="the-phone-apps-release-build"><a class="anchor" href="#the-phone-apps-release-build">#</a>The phone app's release build</h2>
+<p>Release builds are kept small on purpose (<code>apps/mobile/app.json</code>):</p>
+<ul><li>R8 shrinks code and resources; native libraries stay compressed in the APK; arm64 only (<code>buildArchs</code>); no GIF or WebP decoder (Android decodes static WebP itself); English resources only (<code>plugins/with-english-only.js</code>).</li><li>Fonts are built in by the <code>expo-font</code> plugin (never loaded at runtime).</li><li>Pairing reads the QR code with Google's code scanner (Play services), so there's no camera permission, CameraX or barcode model in the app.</li></ul>
+<p>After changing <code>app.json</code> or a config plugin, regenerate <code>android/</code> with <code>npx expo prebuild --platform android --no-install</code> (it's generated; keep your <code>android/local.properties</code>).</p>
+<p>Metro tree shaking is off: Expo marks it unstable, and it can drop modules kept for their side effects (polyfills, Reanimated's setup) only in release builds. To try it, build with <code>EXPO_UNSTABLE_TREE_SHAKING=1 EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH=1 ./gradlew assembleRelease</code> and test pairing, unlock and the link before keeping it.</p></article>
+</main>
+<footer class="signoff">
+  <p class="sig">— Yash</p>
+  <p class="note">Thanks for looking. ekatva is one of the tools I use every day in Vayu, and it's free and open source: use it on its own, or with the whole desktop.</p>
+  <div class="row">
+    <span class="small">© 2026 · <a href="https://theyashsawarkar.dev/">Yash Sawarkar</a> · part of <a href="https://vayu.theyashsawarkar.dev/">Vayu</a> · MIT licence</span>
+    <nav class="links" aria-label="Project">
+      <a class="fl gh" href="https://github.com/Theyashsawarkar/ekatva" aria-label="GitHub"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg></span><span class="lb" aria-hidden="true"><span class="t">GitHub</span></span></a>
+      <a class="fl rel" href="https://github.com/Theyashsawarkar/ekatva/releases" aria-label="Releases"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Releases</span></span></a>
+      <a class="fl bug" href="https://github.com/Theyashsawarkar/ekatva/issues" aria-label="Report a problem"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6.5V5a4 4 0 0 1 8 0v1.5"/><rect x="6" y="6.5" width="12" height="13" rx="6"/><path d="M12 11v8.5M3 12h3M18 12h3M4 7l2.5 1.5M20 7l-2.5 1.5M4 18l2.5-1.5M20 18l-2.5-1.5"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Report a problem</span></span></a>
+    </nav>
+  </div>
+</footer>
+<nav class="dock" aria-label="Sections">
+  <a class="home" href="../index.html#top" aria-label="ekatva, to the top"><img src="../assets/logo.svg" alt="" width="34" height="34"></a>
+  <div class="tabs">
+    <a href="../index.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="M10 9.5v5l4.5-2.5Z" fill="currentColor"/></svg><span class="lb">Home</span></a>
+    <a href="../guide.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Guide</span></a>
+    <a href="../changelog.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg><span class="lb">Changelog</span></a>
+    <a href="../adr/index.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h8l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1-1.5Z"/><path d="M14 3.5V8h4M8.5 12.5h7M8.5 16h5"/></svg><span class="lb">Decisions</span></a>
+    <a href="../handbook.html" class="on" aria-current="page"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Handbook</span></a>
+    <a href="https://github.com/Theyashsawarkar/ekatva"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg><span class="lb">GitHub</span></a>
+  </div>
+</nav>
+</body>
+</html>

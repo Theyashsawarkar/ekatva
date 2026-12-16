@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Replacing KDE Connect · ekatva</title>
+<meta name="description" content="What ekatva covers, and the plan to retire KDE Connect in Vayu.">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="Replacing KDE Connect · ekatva">
+<meta property="og:description" content="What ekatva covers, and the plan to retire KDE Connect in Vayu.">
+<meta property="og:image" content="https://ekatva.theyashsawarkar.dev/assets/tour/poster.webp">
+<link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/tiro-vayu.woff2" as="font" type="font/woff2" crossorigin>
+<script>/* the page waits, hidden, for its fonts (home.js then adds "ready"); if that never comes, show it anyway */
+document.documentElement.classList.add("js");setTimeout(function(){document.documentElement.classList.add("ready")},2500)</script>
+<link rel="stylesheet" href="../assets/home.css">
+<script src="../assets/home.js" defer></script>
+</head>
+<body id="top">
+<canvas class="breeze" aria-hidden="true"></canvas>
+<header class="doc-head wrap">
+  <a class="brand" href="../index.html" aria-label="ekatva, home"><img class="logo tile" src="../assets/logo.svg" alt="" width="56" height="56"><span aria-hidden="true">ekatva</span></a>
+  <h1>Replacing KDE Connect</h1>
+  <p class="sub">What ekatva covers, and the plan to retire KDE Connect in Vayu.</p>
+</header>
+<main class="doc wrap">
+  <nav class="toc glass" aria-label="On this page"><p>On this page</p><a href="#permissions" class="l2">Permissions</a><a href="#in-vayu" class="l2">In Vayu</a></nav>
+  <article class="prose"><p>ekatva is meant to replace KDE Connect on <a href="https://github.com/Theyashsawarkar/vayu">Vayu</a>. KDE Connect is removed only once everything it does is covered.</p>
+<div class="table"><table><thead><tr><th>KDE Connect</th><th>ekatva</th><th>State</th></tr></thead><tbody><tr><td>Pairing, LAN only</td><td>QR pairing with emoji; on the same network directly (an encrypted beacon, no internet needed), from anywhere through a tunnel; end to end</td><td>done</td></tr><tr><td>Battery, signal</td><td>the same, and the laptop's state on the phone</td><td>done</td></tr><tr><td>Find my phone</td><td>rings <strong>until you stop it</strong>, at full volume, through silent, vibrate and (once allowed) Do Not Disturb; a Stop button on the phone's notification and screen, and on the laptop</td><td>done</td></tr><tr><td>Share files and links</td><td><strong>Share → ekatva</strong> from any phone app; from the laptop's window. Files land in Downloads (laptop) or Download/ekatva (phone), links open in the browser, text on the clipboard</td><td>done</td></tr><tr><td>Browse files</td><td>every file both ways, undoable</td><td>done</td></tr><tr><td>Clipboard</td><td>both clipboards side by side, paste either, or keep them in sync both ways</td><td>done</td></tr><tr><td>Notifications</td><td>both ways: the phone's on the laptop with their buttons (Reply typed on the laptop), the laptop's on the phone; dismissed on one, gone on both</td><td>done</td></tr><tr><td>Media control</td><td>nāda, drishya and any MPRIS player</td><td>done</td></tr><tr><td>SMS</td><td>read conversations, write and reply from the laptop's window; Reply on a new message's notification</td><td>done</td></tr><tr><td>Calls</td><td>dial from the laptop; a ringing call on the laptop with Answer and Reject</td><td>done</td></tr><tr><td>Remote input</td><td>the phone as trackpad (tap, two-finger scroll and right click) and keyboard (text, Esc, Tab, arrows, Super, shortcuts)</td><td>done</td></tr><tr><td>Presentation remote</td><td>the trackpad's arrow keys</td><td>partly</td></tr><tr><td>Run commands</td><td><strong>AI agents</strong>: their questions, replies, new sessions; root approvals</td><td>done</td></tr><tr><td>—</td><td><strong>a terminal on the laptop</strong>: your own tmux sessions (it opens on the one you used last), switch sessions and windows, start new ones; a key dock with esc, tab, ctrl, alt, ^C, arrows, symbols and the tmux prefix</td><td>done</td></tr><tr><td>—</td><td><strong>light and dark</strong> on both: the phone's Home lamp tile switches the laptop, the phone or both; the laptop's popup (Overview, <code>Space l l</code> / <code>Space l p</code>) and <code>ekatva appearance</code> / <code>ekatva phone appearance</code> switch them from the laptop</td><td>done</td></tr><tr><td>—</td><td><strong>jyoti</strong> (keep it awake) from the phone: Śānta (at rest), Akhaṇḍa (no lock or sleep until the lid closes) or Nandādīpa (stays on with the lid closed); swipe the Home tile</td><td>done</td></tr><tr><td>—</td><td><strong>an action log</strong> on both devices, and undo</td><td>done</td></tr><tr><td>—</td><td>the laptop's live screen on the phone</td><td>planned</td></tr></tbody></table></div>
+<h2 id="permissions"><a class="anchor" href="#permissions">#</a>Permissions</h2>
+<p>Each of these is a capability, off on an existing pairing until you allow it:</p>
+<ul><li><strong>Send files and links</strong> (<code>share</code>, on the laptop's Phones tab) and <strong>Send files and links to the phone</strong> (<code>phone.share</code>, in the phone's Settings).</li><li><strong>Keyboard and pointer</strong> (<code>input</code>) for the trackpad.</li><li><strong>Light and dark</strong> (<code>appearance</code>, on the laptop's Phones tab) to switch the laptop's mode from the phone, and <strong>The phone's light and dark</strong> (<code>phone.appearance</code>, in the phone's Settings) for the other way. The phone also needs a one-time permission over USB to change its own mode (see the phone notes).</li><li><strong>Notifications</strong> (<code>notifications</code>) for the laptop's notifications on the phone; <strong>Notifications</strong> (<code>phone.notifications</code>, on the phone) for the phone's on the laptop.</li></ul>
+<p>On the phone, Settings → Phone features turns on what Android asks you for: calls, messages, notification access, <strong>Ring through Do Not Disturb</strong>, and <strong>Stay linked in the background</strong> (needs notifications allowed; the Stop button on a ringing phone's notification needs it too).</p>
+<h2 id="in-vayu"><a class="anchor" href="#in-vayu">#</a>In Vayu</h2>
+<ol><li>ekatva runs beside KDE Connect until it covers the table above.</li><li><code>doot</code> (the phone panel) and <code>phone-events.py</code> move to ekatva's API.</li><li>KDE Connect's service, sway rules and package go; Vayu's installer installs ekatva instead.</li></ol></article>
+</main>
+<footer class="signoff">
+  <p class="sig">— Yash</p>
+  <p class="note">Thanks for looking. ekatva is one of the tools I use every day in Vayu, and it's free and open source: use it on its own, or with the whole desktop.</p>
+  <div class="row">
+    <span class="small">© 2026 · <a href="https://theyashsawarkar.dev/">Yash Sawarkar</a> · part of <a href="https://vayu.theyashsawarkar.dev/">Vayu</a> · MIT licence</span>
+    <nav class="links" aria-label="Project">
+      <a class="fl gh" href="https://github.com/Theyashsawarkar/ekatva" aria-label="GitHub"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg></span><span class="lb" aria-hidden="true"><span class="t">GitHub</span></span></a>
+      <a class="fl rel" href="https://github.com/Theyashsawarkar/ekatva/releases" aria-label="Releases"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Releases</span></span></a>
+      <a class="fl bug" href="https://github.com/Theyashsawarkar/ekatva/issues" aria-label="Report a problem"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6.5V5a4 4 0 0 1 8 0v1.5"/><rect x="6" y="6.5" width="12" height="13" rx="6"/><path d="M12 11v8.5M3 12h3M18 12h3M4 7l2.5 1.5M20 7l-2.5 1.5M4 18l2.5-1.5M20 18l-2.5-1.5"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Report a problem</span></span></a>
+    </nav>
+  </div>
+</footer>
+<nav class="dock" aria-label="Sections">
+  <a class="home" href="../index.html#top" aria-label="ekatva, to the top"><img src="../assets/logo.svg" alt="" width="34" height="34"></a>
+  <div class="tabs">
+    <a href="../index.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="M10 9.5v5l4.5-2.5Z" fill="currentColor"/></svg><span class="lb">Home</span></a>
+    <a href="../guide.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Guide</span></a>
+    <a href="../changelog.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg><span class="lb">Changelog</span></a>
+    <a href="../adr/index.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h8l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1-1.5Z"/><path d="M14 3.5V8h4M8.5 12.5h7M8.5 16h5"/></svg><span class="lb">Decisions</span></a>
+    <a href="../handbook.html" class="on" aria-current="page"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Handbook</span></a>
+    <a href="https://github.com/Theyashsawarkar/ekatva"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg><span class="lb">GitHub</span></a>
+  </div>
+</nav>
+</body>
+</html>

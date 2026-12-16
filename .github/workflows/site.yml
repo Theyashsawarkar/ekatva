@@ -1,12 +1,12 @@
-# Builds the site (Astro) and publishes it to AWS (S3 + CloudFront) at the host
-# in apps/site/public/CNAME. The AWS role, bucket and distribution come from this
+# Publishes the site (docs/, built by scripts/build-site.py: the same page as every Vayu tool's) to AWS
+# (S3 + CloudFront) at the host in docs/CNAME. The AWS role, bucket and distribution come from this
 # repo's Actions variables AWS_SITES_ROLE, SITES_BUCKET and SITES_DISTRIBUTION
 # (no keys: GitHub OIDC).
 name: site
 on:
   push:
     branches: [main]
-    paths: ["apps/site/**", "CHANGELOG.md", ".github/workflows/site.yml"]
+    paths: ["docs/**", ".github/workflows/site.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,13 +19,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @ekatva/site build
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_SITES_ROLE }}
@@ -35,6 +28,6 @@ jobs:
           BUCKET: ${{ vars.SITES_BUCKET }}
           DIST: ${{ vars.SITES_DISTRIBUTION }}
         run: |
-          host=$(tr -d '[:space:]' < apps/site/public/CNAME)
-          aws s3 sync apps/site/dist/ "s3://$BUCKET/$host/" --delete --exclude CNAME --exclude .nojekyll
+          host=$(tr -d '[:space:]' < docs/CNAME)
+          aws s3 sync docs/ "s3://$BUCKET/$host/" --delete --exclude CNAME --exclude .nojekyll --exclude "*.md" --exclude "plans/*"
           aws cloudfront create-invalidation --distribution-id "$DIST" --paths "/$host/*" --query Invalidation.Id --output text

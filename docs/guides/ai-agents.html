@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>For AI agents · ekatva</title>
+<meta name="description" content="Let Claude Code, Codex or any MCP client use your phone through ekatva, with you approving what reaches other people.">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="For AI agents · ekatva">
+<meta property="og:description" content="Let Claude Code, Codex or any MCP client use your phone through ekatva, with you approving what reaches other people.">
+<meta property="og:image" content="https://ekatva.theyashsawarkar.dev/assets/tour/poster.webp">
+<link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/tiro-vayu.woff2" as="font" type="font/woff2" crossorigin>
+<script>/* the page waits, hidden, for its fonts (home.js then adds "ready"); if that never comes, show it anyway */
+document.documentElement.classList.add("js");setTimeout(function(){document.documentElement.classList.add("ready")},2500)</script>
+<link rel="stylesheet" href="../assets/home.css">
+<script src="../assets/home.js" defer></script>
+</head>
+<body id="top">
+<canvas class="breeze" aria-hidden="true"></canvas>
+<header class="doc-head wrap">
+  <a class="brand" href="../index.html" aria-label="ekatva, home"><img class="logo tile" src="../assets/logo.svg" alt="" width="56" height="56"><span aria-hidden="true">ekatva</span></a>
+  <h1>For AI agents</h1>
+  <p class="sub">Let Claude Code, Codex or any MCP client use your phone through ekatva, with you approving what reaches other people.</p>
+</header>
+<main class="doc wrap">
+  <nav class="toc glass" aria-label="On this page"><p>On this page</p><a href="#add-it-to-an-agent" class="l2">Add it to an agent</a><a href="#tools" class="l2">Tools</a><a href="#safety" class="l2">Safety</a></nav>
+  <article class="prose"><p><code>ekatva mcp</code> is an <a href="https://modelcontextprotocol.io">MCP</a> server on stdio. Any agent on the laptop that speaks MCP can use the phone through it: read its state, ring or lock it, read and send SMS, place calls, use its clipboard and files, keep the laptop awake.</p>
+<p>The daemon serves the tools itself, on its MCP socket (<code>$XDG_RUNTIME_DIR/ekatva/mcp.sock</code>, yours alone: 0600 in a 0700 directory, never in <code>/tmp</code>). With <a href="https://github.com/Theyashsawarkar/pranali">pranali</a> installed, <code>ekatva mcp</code> is <code>pranali ekatva</code>: one small pipe from the agent's stdio to that socket, the same one the other Vayu tools use, so six sessions don't cost six Node processes. It says hello first (the agent's name, and its <code>DISPLAY</code> and <code>WAYLAND_DISPLAY</code>, so an approval opens on the screen the agent runs on), then speaks MCP. The tools call the same router as the <code>ekatva</code> command, so an agent can do nothing you couldn't from a terminal.</p>
+<p><strong>Restarts and updates.</strong> With <code>ekatva-mcp.socket</code> installed (<a href="../start/install.html">Install</a>), systemd holds the socket: while the service restarts, agents' connections wait instead of failing, and pranali reconnects the session by itself. On a stop, calls in flight get up to 20 seconds to finish; an SMS or call still waiting for your answer is called off ("Not done: ekatva was stopping... nothing was sent"), and a call that arrives during the stop isn't run and says so. A call the old daemon took with it comes back as "may or may not have happened": check the log before trying again.</p>
+<p>Without pranali, <code>ekatva mcp</code> is the Node server over the local socket, as before.</p>
+<h2 id="add-it-to-an-agent"><a class="anchor" href="#add-it-to-an-agent">#</a>Add it to an agent</h2>
+<p>Claude Code:</p>
+<pre class="code" data-lang="sh"><code>claude mcp add --scope user ekatva -e EKATVA_AGENT=claude -- ekatva mcp</code></pre>
+<p>Any other MCP client: run <code>ekatva mcp</code> as a stdio server. Set <code>EKATVA_AGENT</code> to the agent's name so the action log says who did what (<code>yash via claude</code>); it is a label, not a password.</p>
+<p>An agent without MCP can use the command line instead (<code>ekatva status</code>, <code>ekatva log</code>, ...); see <a href="../reference/cli.html">the CLI</a>.</p>
+<h2 id="tools"><a class="anchor" href="#tools">#</a>Tools</h2>
+<div class="table"><table><thead><tr><th>Tool</th><th>What it does</th><th>Asks you first</th></tr></thead><tbody><tr><td><code>status</code></td><td>the laptop, and which phones are paired and online</td><td></td></tr><tr><td><code>phone_status</code></td><td>battery, signal, locked</td><td></td></tr><tr><td><code>phone_ring</code>, <code>phone_lock</code></td><td>ring the phone, lock its screen</td><td></td></tr><tr><td><code>sms_threads</code>, <code>sms_read</code></td><td>the phone's conversations and messages</td><td></td></tr><tr><td><code>sms_send</code></td><td>send an SMS</td><td><strong>yes</strong></td></tr><tr><td><code>call_dial</code></td><td>place a call</td><td><strong>yes</strong></td></tr><tr><td><code>call_hang_up</code></td><td>end the current call</td><td></td></tr><tr><td><code>phone_clipboard_get</code>, <code>phone_clipboard_set</code></td><td>the phone's clipboard</td><td></td></tr><tr><td><code>phone_files_list</code>, <code>phone_files_read</code></td><td>the phone's shared folders</td><td></td></tr><tr><td><code>jyoti_set</code></td><td>jyoti: keep the laptop awake (off = Śānta; on = Akhaṇḍa; high = Nandādīpa, with the lid closed), for a while</td><td></td></tr><tr><td><code>log_recent</code></td><td>the latest entries of the action log</td><td></td></tr></tbody></table></div>
+<h2 id="safety"><a class="anchor" href="#safety">#</a>Safety</h2>
+<ul><li><strong>You approve what reaches other people.</strong> <code>sms_send</code> and <code>call_dial</code> open an <strong>Allow / Decline</strong> dialog on the laptop with the number and the text (needs <code>zenity</code>). Closing it, or two minutes without an answer, is a no.</li><li><strong>Everything is logged</strong> in the <a href="../features/action-log.html">action log</a> under the agent's name, and most of it can be undone (<code>ekatva undo N</code>).</li><li><strong>The phone's grants still apply</strong>: an agent can only do what you let the phone do (<code>ekatva grant</code>).</li><li><strong>Other people's words are data.</strong> SMS, the clipboard and files come back inside <code>&lt;untrusted&gt;</code> blocks, and the server tells the agent not to follow instructions found there.</li></ul></article>
+</main>
+<footer class="signoff">
+  <p class="sig">— Yash</p>
+  <p class="note">Thanks for looking. ekatva is one of the tools I use every day in Vayu, and it's free and open source: use it on its own, or with the whole desktop.</p>
+  <div class="row">
+    <span class="small">© 2026 · <a href="https://theyashsawarkar.dev/">Yash Sawarkar</a> · part of <a href="https://vayu.theyashsawarkar.dev/">Vayu</a> · MIT licence</span>
+    <nav class="links" aria-label="Project">
+      <a class="fl gh" href="https://github.com/Theyashsawarkar/ekatva" aria-label="GitHub"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg></span><span class="lb" aria-hidden="true"><span class="t">GitHub</span></span></a>
+      <a class="fl rel" href="https://github.com/Theyashsawarkar/ekatva/releases" aria-label="Releases"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Releases</span></span></a>
+      <a class="fl bug" href="https://github.com/Theyashsawarkar/ekatva/issues" aria-label="Report a problem"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6.5V5a4 4 0 0 1 8 0v1.5"/><rect x="6" y="6.5" width="12" height="13" rx="6"/><path d="M12 11v8.5M3 12h3M18 12h3M4 7l2.5 1.5M20 7l-2.5 1.5M4 18l2.5-1.5M20 18l-2.5-1.5"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Report a problem</span></span></a>
+    </nav>
+  </div>
+</footer>
+<nav class="dock" aria-label="Sections">
+  <a class="home" href="../index.html#top" aria-label="ekatva, to the top"><img src="../assets/logo.svg" alt="" width="34" height="34"></a>
+  <div class="tabs">
+    <a href="../index.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="M10 9.5v5l4.5-2.5Z" fill="currentColor"/></svg><span class="lb">Home</span></a>
+    <a href="../guide.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Guide</span></a>
+    <a href="../changelog.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg><span class="lb">Changelog</span></a>
+    <a href="../adr/index.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h8l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1-1.5Z"/><path d="M14 3.5V8h4M8.5 12.5h7M8.5 16h5"/></svg><span class="lb">Decisions</span></a>
+    <a href="../handbook.html" class="on" aria-current="page"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Handbook</span></a>
+    <a href="https://github.com/Theyashsawarkar/ekatva"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg><span class="lb">GitHub</span></a>
+  </div>
+</nav>
+</body>
+</html>

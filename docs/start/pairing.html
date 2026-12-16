@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pair your phone · ekatva</title>
+<meta name="description" content="One QR code, four emoji, done.">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="Pair your phone · ekatva">
+<meta property="og:description" content="One QR code, four emoji, done.">
+<meta property="og:image" content="https://ekatva.theyashsawarkar.dev/assets/tour/poster.webp">
+<link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/tiro-vayu.woff2" as="font" type="font/woff2" crossorigin>
+<script>/* the page waits, hidden, for its fonts (home.js then adds "ready"); if that never comes, show it anyway */
+document.documentElement.classList.add("js");setTimeout(function(){document.documentElement.classList.add("ready")},2500)</script>
+<link rel="stylesheet" href="../assets/home.css">
+<script src="../assets/home.js" defer></script>
+</head>
+<body id="top">
+<canvas class="breeze" aria-hidden="true"></canvas>
+<header class="doc-head wrap">
+  <a class="brand" href="../index.html" aria-label="ekatva, home"><img class="logo tile" src="../assets/logo.svg" alt="" width="56" height="56"><span aria-hidden="true">ekatva</span></a>
+  <h1>Pair your phone</h1>
+  <p class="sub">One QR code, four emoji, done.</p>
+</header>
+<main class="doc wrap">
+  <nav class="toc glass" aria-label="On this page"><p>On this page</p><a href="#what-the-qr-code-holds" class="l2">What the QR code holds</a><a href="#why-the-emoji" class="l2">Why the emoji</a><a href="#on-the-same-network" class="l2">On the same network</a><a href="#from-anywhere" class="l2">From anywhere</a><a href="#what-the-phone-may-do" class="l2">What the phone may do</a></nav>
+  <article class="prose"><pre class="code" data-lang="sh"><code>ekatva pair</code></pre>
+<p>Or open the <strong>ekatva</strong> window and press <strong>Connect a phone</strong> (<kbd>Space</kbd> <kbd>a</kbd> <kbd>p</kbd>): it's the easiest way, and it shows the request and the emoji when the phone asks. If the window is closed, the "wants to pair" notification opens it when you click it.</p>
+<p>The terminal (or the desktop window) shows a QR code. Scan it with the ekatva app. Both screens then show the same <strong>four emoji</strong>; if they match, confirm on the laptop. That's it: from now on the two recognise each other by their keys.</p>
+<p>If your phone can't read the terminal's QR code (some fonts blur it), run <code>ekatva pair --window</code>: it shows the code as a sharp image in a window (needs <code>qrencode</code> and <code>swayimg</code>). When the phone asks, the QR window closes and a <strong>Pair / Refuse</strong> dialog shows the four emoji (needs <code>zenity</code>); you can also answer in the terminal.</p>
+<h2 id="what-the-qr-code-holds"><a class="anchor" href="#what-the-qr-code-holds">#</a>What the QR code holds</h2>
+<pre class="code" data-lang=""><code>ekatva://pair?v=1&amp;k=&lt;laptop&#x27;s public key&gt;&amp;t=&lt;one-time token&gt;&amp;n=&lt;name&gt;&amp;lan=&lt;address:port&gt;</code></pre>
+<ul><li>The <strong>public key</strong> lets the phone check it's talking to <em>this</em> laptop: the connection's handshake proves it, so a look-alike can't pretend.</li><li>The <strong>token</strong> works <strong>once</strong>, for <strong>two minutes</strong>. A photo of your screen is worthless after that.</li><li>Nothing in it is a lasting secret.</li></ul>
+<h2 id="why-the-emoji"><a class="anchor" href="#why-the-emoji">#</a>Why the emoji</h2>
+<p>The emoji come from the handshake hash, which is the same on both ends only when nobody sits in between. If someone else used your QR first, their connection shows different emoji (and your phone's fails, because the token is spent). You only confirm what you can see on both screens.</p>
+<h2 id="on-the-same-network"><a class="anchor" href="#on-the-same-network">#</a>On the same network</h2>
+<p>When the phone and the laptop share a network (a Wi-Fi, or the laptop on the phone's own hotspot), they talk directly, with no internet needed and nothing in between:</p>
+<ul><li>Every 3 seconds, while a paired phone isn't connected directly, the laptop broadcasts a <strong>beacon</strong> on each local network: 38 bytes on UDP port 47101, one per paired phone, encrypted with a key only that pair can compute. It carries the time and the laptop's port, nothing else: no name, no key, and a fresh random nonce each time, so others on the network can't tell who it is or follow it from one network to the next.</li><li>The phone listens for it, and connects to wherever the beacon came from. A copied beacon is refused after two minutes, and the connection must pass the Noise handshake against the laptop's key anyway: a beacon only says where to knock.</li><li>Connected through the tunnel and then you come home? As soon as the phone hears the beacon it opens the direct link and drops the tunnel.</li><li>Containers' and VPNs' interfaces (<code>docker0</code>, <code>br-…</code>, <code>tailscale0</code>…) get no beacons and aren't offered to the phone.</li></ul>
+<p>The window's header and <code>ekatva status</code> say how each phone is connected: <em>direct</em> (same network) or <em>away</em> (through the tunnel). Both are end to end encrypted.</p>
+<h2 id="from-anywhere"><a class="anchor" href="#from-anywhere">#</a>From anywhere</h2>
+<p>There are two ways for the phone to find the laptop, and you rarely think about either:</p>
+<ol><li><strong>The same network</strong>: the beacon above, straight to the laptop.</li><li><strong>A secure tunnel</strong>: from any network (mobile data, another Wi-Fi, another city). The laptop keeps a free <a href="https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/">Cloudflare quick tunnel</a> open <strong>all the time while a phone is paired</strong>, and opens it again by itself if it drops. It also checks, every minute and before giving a phone its address, that the tunnel really reaches the laptop: after a network drop <code>cloudflared</code> can keep running with a tunnel that's gone, and then it's replaced by a new one. Install <code>cloudflared</code> (on Arch, <code>pacman -S cloudflared</code>); no account needed.</li></ol>
+<p><strong>Your own domain</strong> is better, if it's on Cloudflare: one fixed address that never changes, so there's nothing to look up after a drop.</p>
+<p>``<code>sh cloudflared tunnel login                        # once: pick your domain cloudflared tunnel create ekatva cloudflared tunnel route dns ekatva ekatva-tunnel.example.dev ekatva tunnel named ekatva-tunnel.example.dev   # now, no restart </code>``</p>
+<p>Or in Darpaṇa: Devices, From anywhere, <strong>Change the address</strong>. You can change it again any time while it runs; the phones hear the new address at once. A phone that was away when it changed can be told in its Settings, <strong>Its address from anywhere</strong>. The address must be one level under your domain (<code>ekatva-tunnel.example.dev</code>, not <code>tunnel.ekatva.example.dev</code>): Cloudflare's free certificate covers only that.</p>
+<p>The phone learns the tunnel's address three ways, so it's never stuck:</p>
+<ul><li><strong>On the same Wi-Fi, by itself.</strong> While linked, the laptop tells the phone its route (the tunnel's URL and its local addresses), and again whenever it changes. Leave the Wi-Fi and the phone comes back through the tunnel, with no QR code.</li><li><strong>From the QR code.</strong> The code in the window (or <code>ekatva pair</code>) carries the tunnel's URL too, so it works from any network. A <strong>new</strong> phone pairs (the four emoji); a phone that's <strong>already paired</strong> just connects and keeps the new route, with no emoji and no pairing again: handy when the tunnel's address changed while the phone was away.</li><li><strong>From the pair's private mailbox</strong> on <a href="https://ntfy.sh">ntfy</a>. Whenever the tunnel's URL changes (a laptop restart, a dropped tunnel), the laptop posts the new one there, and a phone that can't reach the old address reads it and connects. If there's nothing new it asks "where are you?" and the laptop answers at once: it keeps one quiet connection open to the mailbox (ntfy says something every 45 seconds) and reads it the moment anything is posted, instead of looking every 10 seconds (it still does, while that connection can't be opened).</li></ul>
+<p><strong>After a restart.</strong> The laptop reconnects by itself once you've logged in. The phone's keys stay locked until your fingerprint opens them, so after the phone restarts (or ekatva is updated) it shows one notification, <strong>Tap to reconnect to your laptop</strong>: tap it, touch the sensor, and it's linked again.</p>
+<p>Not heard on this network (also when you scan the code), the phone tries the tunnel first, and gives it up to 10 seconds to open; once it hears the laptop's beacon, it moves to the direct link and drops the tunnel.</p>
+<ul><li>The tunnel only ever carries the end-to-end encrypted link (Noise, with the keys from pairing). Its address isn't a secret: a stranger who finds it gets a handshake that fails.</li><li>The mailbox's topic and key come from the two devices' keys: the ntfy server sees a random topic name and ciphertext. An answer older than 10 minutes is refused, an address announcement older than 12 hours.</li><li>Nothing listens on a public port: <code>cloudflared</code> connects out.</li><li>The window's Devices page shows <strong>From anywhere</strong>: <em>Open</em> (green), <em>Opening</em> (yellow), <em>Off</em> (red: <code>cloudflared</code> isn't installed). So does <code>ekatva status</code>. On the phone, Settings → Connection says how it's connected now and whether it's ready to come back from anywhere.</li><li>Prefer the old way (a tunnel only while a phone away asks for it, closed after 10 idle minutes)? Set <code>mode = &quot;on-demand&quot;</code> under <code>[tunnel]</code>. <code>ekatva pair --lan</code> skips the tunnel, for the same Wi-Fi only.</li></ul>
+<h2 id="what-the-phone-may-do"><a class="anchor" href="#what-the-phone-may-do">#</a>What the phone may do</h2>
+<p>Pairing grants the preset you choose (<code>everything-but-root</code> by default). Change it any time:</p>
+<pre class="code" data-lang="sh"><code>ekatva grant &quot;Pixel 8&quot; everything
+ekatva grant &quot;Pixel 8&quot; status,agents,files,power,journal
+ekatva unpair &quot;Pixel 8&quot;</code></pre>
+<p>Every change of grants is in the action log and can be undone.</p></article>
+</main>
+<footer class="signoff">
+  <p class="sig">— Yash</p>
+  <p class="note">Thanks for looking. ekatva is one of the tools I use every day in Vayu, and it's free and open source: use it on its own, or with the whole desktop.</p>
+  <div class="row">
+    <span class="small">© 2026 · <a href="https://theyashsawarkar.dev/">Yash Sawarkar</a> · part of <a href="https://vayu.theyashsawarkar.dev/">Vayu</a> · MIT licence</span>
+    <nav class="links" aria-label="Project">
+      <a class="fl gh" href="https://github.com/Theyashsawarkar/ekatva" aria-label="GitHub"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg></span><span class="lb" aria-hidden="true"><span class="t">GitHub</span></span></a>
+      <a class="fl rel" href="https://github.com/Theyashsawarkar/ekatva/releases" aria-label="Releases"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Releases</span></span></a>
+      <a class="fl bug" href="https://github.com/Theyashsawarkar/ekatva/issues" aria-label="Report a problem"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6.5V5a4 4 0 0 1 8 0v1.5"/><rect x="6" y="6.5" width="12" height="13" rx="6"/><path d="M12 11v8.5M3 12h3M18 12h3M4 7l2.5 1.5M20 7l-2.5 1.5M4 18l2.5-1.5M20 18l-2.5-1.5"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Report a problem</span></span></a>
+    </nav>
+  </div>
+</footer>
+<nav class="dock" aria-label="Sections">
+  <a class="home" href="../index.html#top" aria-label="ekatva, to the top"><img src="../assets/logo.svg" alt="" width="34" height="34"></a>
+  <div class="tabs">
+    <a href="../index.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="M10 9.5v5l4.5-2.5Z" fill="currentColor"/></svg><span class="lb">Home</span></a>
+    <a href="../guide.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Guide</span></a>
+    <a href="../changelog.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg><span class="lb">Changelog</span></a>
+    <a href="../adr/index.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h8l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1-1.5Z"/><path d="M14 3.5V8h4M8.5 12.5h7M8.5 16h5"/></svg><span class="lb">Decisions</span></a>
+    <a href="../handbook.html" class="on" aria-current="page"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Handbook</span></a>
+    <a href="https://github.com/Theyashsawarkar/ekatva"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg><span class="lb">GitHub</span></a>
+  </div>
+</nav>
+</body>
+</html>

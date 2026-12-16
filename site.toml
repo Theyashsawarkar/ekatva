@@ -1,0 +1,68 @@
+# The project website (docs/): built by scripts/build-site.py, the same page as every Vayu tool's
+name = "ekatva"
+sanskrit = "एकत्व"
+meaning = "oneness"
+tagline = "Your phone and your laptop as one device: pair once with a QR code, then each controls the other, end-to-end encrypted."
+color = "green"
+kind = "phone ⇄ laptop"
+logo = "assets/logo.svg"
+shloka = "यस्मिन्सर्वाणि भूतान्यात्मैवाभूद्विजानतः ।\nतत्र को मोहः कः शोक एकत्वमनुपश्यतः ॥"
+shloka_meaning = "When all beings have become one's own self, what confusion or sorrow is left for one who sees oneness?"
+shloka_source = "Īśa Upaniṣad 7"
+still = "assets/tour/still.webp"   # the phone's home screen (until its tour is made)
+
+# the home page: the pitch and three ideas
+lead = "Your phone and your laptop, as one device."
+more = "Pair once with a QR code; then each controls the other, on the same Wi-Fi or from anywhere, end-to-end encrypted. Calls, messages, files, the clipboard, Jyoti, and AI agents that reach your phone only when you allow it."
+pages_dir = "apps/site/src/content/docs"
+pages_text = "Everything about ekatva, page by page: getting started, every feature, the guides and the reference."
+
+[[ideas]]
+title = "Pair once, from anywhere"
+text = "A QR code pairs them; after that they find each other on the same Wi-Fi or across the internet."
+icon = "phone"
+
+[[ideas]]
+title = "End-to-end encrypted"
+text = "Your phone's keys open only after your fingerprint; nothing in between can read what passes."
+icon = "shield"
+
+[[ideas]]
+title = "Agents ask first"
+text = "AI agents can reach your phone: messages and calls wait for your yes, and every action is written to the log."
+icon = "agent"
+
+[[install_cards]]
+name = "The laptop"
+what = "The daemon, from source: Linux with systemd, Node 22 or newer and pnpm."
+tag = "Start here"
+cmd = "git clone https://github.com/Theyashsawarkar/ekatva && cd ekatva && pnpm install && pnpm build"
+
+[[install_cards]]
+name = "The phone"
+what = "Built from the same code, signed with your own key; installed over USB."
+tag = "Then pair with the QR code"
+kind = "wait"
+cmd = "apps/mobile/scripts/build-apk.sh && adb install -r apps/mobile/dist/ekatva.apk"
+
+[[pages_groups]]
+dir = "start"
+label = "Getting started"
+
+[[pages_groups]]
+dir = "features"
+label = "Features"
+
+[[pages_groups]]
+dir = "guides"
+label = "Guides"
+
+[[pages_groups]]
+dir = "reference"
+label = "Reference"
+
+[[tabs]]
+label = "Handbook"
+href = "handbook.html"
+icon = "docs"
+key = "handbook"

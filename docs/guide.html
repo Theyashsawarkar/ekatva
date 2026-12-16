@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The guide · ekatva</title>
+<meta name="description" content="Your phone and your laptop as one device: pair once with a QR code, then each controls the other, end-to-end encrypted.">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="The guide · ekatva">
+<meta property="og:description" content="Your phone and your laptop as one device: pair once with a QR code, then each controls the other, end-to-end encrypted.">
+<meta property="og:image" content="https://ekatva.theyashsawarkar.dev/assets/tour/poster.webp">
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/tiro-vayu.woff2" as="font" type="font/woff2" crossorigin>
+<script>/* the page waits, hidden, for its fonts (home.js then adds "ready"); if that never comes, show it anyway */
+document.documentElement.classList.add("js");setTimeout(function(){document.documentElement.classList.add("ready")},2500)</script>
+<link rel="stylesheet" href="assets/home.css">
+<script src="assets/home.js" defer></script>
+</head>
+<body id="top">
+<canvas class="breeze" aria-hidden="true"></canvas>
+<header class="doc-head wrap">
+  <a class="brand" href="index.html" aria-label="ekatva, home"><img class="logo tile" src="assets/logo.svg" alt="" width="56" height="56"><span aria-hidden="true">ekatva</span></a>
+  <h1>The guide</h1>
+  <p class="sub">Your phone and your laptop as one device: pair once with a QR code, then each controls the other, end-to-end encrypted.</p>
+</header>
+<main class="doc wrap">
+  <nav class="toc glass" aria-label="On this page"><p>On this page</p><a href="#features" class="l2">Features</a><a href="#for-your-ai-agents-on-the-laptop" class="l3">For your AI agents, on the laptop</a><a href="#from-the-phone-on-the-laptop" class="l3">From the phone, on the laptop</a><a href="#from-the-laptop-on-the-phone" class="l3">From the laptop, on the phone</a><a href="#both-ways" class="l3">Both ways</a><a href="#how-it-works" class="l2">How it works</a><a href="#pairing" class="l3">Pairing</a><a href="#the-action-log" class="l2">The action log</a><a href="#security" class="l2">Security</a><a href="#repository-layout" class="l2">Repository layout</a><a href="#development" class="l2">Development</a><a href="#adding-a-feature" class="l2">Adding a feature</a><a href="#status" class="l2">Status</a><a href="#roadmap" class="l2">Roadmap</a><a href="#contributing" class="l2">Contributing</a><a href="#license" class="l2">License</a></nav>
+  <article class="prose"><h1 align="center">ekatva <sub>एकत्व</sub></h1>
+<p align="center">
+  <b>Your phone and your laptop as one device.</b><br>
+  Pair once with a QR code; then each controls the other, on the same Wi-Fi or from anywhere, end-to-end encrypted.
+</p>
+<p align="center">
+  <a href="https://ekatva.theyashsawarkar.dev/"><b>Website and documentation</b></a>
+</p>
+<p align="center">
+  <a href="https://github.com/Theyashsawarkar/ekatva/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Theyashsawarkar/ekatva/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/Theyashsawarkar/ekatva/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-f5e0dc"></a>
+  <img alt="Linux" src="https://img.shields.io/badge/desktop-linux-89b4fa">
+  <img alt="Android" src="https://img.shields.io/badge/phone-android-a6e3a1">
+  <img alt="Status" src="https://img.shields.io/badge/status-early%20development-f9e2af">
+</p>
+<blockquote><p><em>Ekatva</em> (एकत्व) is Sanskrit for "oneness": two devices that act as one.</p></blockquote>
+<p>ekatva is a modern take on KDE Connect, built around how a developer uses a laptop today. Your <strong>AI agents</strong> (Claude Code and others) wait for you on your phone, with their real questions and options. Your <strong>phone</strong> places calls and sends texts from the laptop. Your <strong>laptop</strong> is reachable from anywhere, not just from the same Wi-Fi, without a password ever crossing the wire. Nobody in between, not the tunnel and not the Wi-Fi, sees anything but ciphertext.</p>
+<blockquote><p>[!NOTE] ekatva is in early development. This README describes the whole design; <a href="#status">Status</a> says what works today.</p></blockquote>
+<p align="center">
+  <img alt="Darpaṇa, ekatva's laptop window: the phone's battery and actions, Jyoti, light and dark, the clipboard, the latest messages and calls" src="https://github.com/Theyashsawarkar/ekatva/blob/main/apps/site/src/assets/screens/home.png" width="100%">
+</p>
+<p align="center">
+  <img alt="The phone app's Home: the laptop's battery, a song playing, Jyoti, volume and brightness" src="https://github.com/Theyashsawarkar/ekatva/blob/main/apps/site/src/assets/screens/phone-home.png" width="24%">
+  <img alt="Agents: one asking to run the tests with its options, one working, one finished" src="https://github.com/Theyashsawarkar/ekatva/blob/main/apps/site/src/assets/screens/phone-agents.png" width="24%">
+  <img alt="An agent's conversation: what it said and the files it read and changed" src="https://github.com/Theyashsawarkar/ekatva/blob/main/apps/site/src/assets/screens/phone-agent.png" width="24%">
+  <img alt="The laptop's files from the phone" src="https://github.com/Theyashsawarkar/ekatva/blob/main/apps/site/src/assets/screens/phone-files.png" width="24%">
+</p>
+<p align="center"><sub>The laptop's window, Darpaṇa, and the phone app, with a made-up laptop, phone, people and projects.</sub></p>
+<h2 id="features"><a class="anchor" href="#features">#</a>Features</h2>
+<h3 id="for-your-ai-agents-on-the-laptop"><a class="anchor" href="#for-your-ai-agents-on-the-laptop">#</a>For your AI agents, on the laptop</h3>
+<ul><li><strong><code>ekatva mcp</code></strong>: Claude Code (or any MCP client) can check the phone, ring or lock it, read SMS, use its clipboard and files. Sending an SMS or placing a call waits for you to allow it on the laptop; everything is in the action log under the agent's name. With <a href="https://github.com/Theyashsawarkar/pranali">pranali</a> installed, each session is its small pipe into the daemon (socket-activated, so it survives restarts), not a Node process of its own. <a href="https://ekatva.theyashsawarkar.dev/guides/ai-agents/">For AI agents</a>.</li></ul>
+<h3 id="from-the-phone-on-the-laptop"><a class="anchor" href="#from-the-phone-on-the-laptop">#</a>From the phone, on the laptop</h3>
+<ul><li><strong>Agents.</strong> Every Claude Code session (and other agents in tmux): what it's doing, what it's asking. Answer its options with a tap, type or dictate a reply, approve or deny a tool, interrupt it. <strong>Start a new session</strong> in any of your projects, and follow its output live.</li><li><strong>Root, from your pocket.</strong> When an agent needs <code>sudo</code> (through <a href="https://github.com/Theyashsawarkar/dvarapala">dvarapala</a>) or an app needs admin rights (through <a href="https://github.com/Theyashsawarkar/pramana">pramana</a>), the request appears on the phone (a notification) with exactly what will run, at the same time as the window on the laptop: answer on either, the first answer counts. Approve it with the laptop's own password, typed on the phone; it travels end to end into that prompt and is never stored.</li><li><strong>Jyoti</strong> (ज्योति, the flame). Keep the laptop awake from the phone. At rest it's <em>Śānta</em> (शान्त: sleeps and locks as usual); lit, at two levels:<ul><li><em>Akhaṇḍa</em> (the unbroken flame): no dimming, no lock, no sleep while you're away from the keyboard.</li><li><em>Nandādīpa</em> (the lamp kept burning day and night): the same, and the laptop <strong>keeps running with the lid closed</strong> (it still locks), for a long agent run in a bag. Lock and sleep from the phone still work while it's lit: sleep lets it go for that one sleep, and it's lit again when the laptop wakes.</li></ul></li><li><strong>Control.</strong> The screen, live; a trackpad and a keyboard with Super and vim keys; windows and workspaces; launch apps; lock; sleep.</li><li><strong>Media.</strong> <a href="https://github.com/Theyashsawarkar/nada">nāda</a> and <a href="https://github.com/Theyashsawarkar/drishya">drishya</a> (or any MPRIS player): what's playing, play, pause, skip, seek; volume and brightness. nāda's queue and search come next.</li><li><strong>All your files.</strong> Browse, open, create, edit, rename, move, copy and delete anything in your home folder from the phone. Every change can be undone. Private places (<code>~/.ssh</code>, <code>~/.gnupg</code>, keyrings) need a separate, explicit grant.</li><li><strong>Clipboard.</strong> One clipboard across both.</li><li><strong>At a glance.</strong> Battery, CPU, temperature, what's playing, what's waiting.</li></ul>
+<h3 id="from-the-laptop-on-the-phone"><a class="anchor" href="#from-the-laptop-on-the-phone">#</a>From the laptop, on the phone</h3>
+<ul><li><strong>Calls.</strong> Dial from the laptop; see incoming calls; answer or reject.</li><li><strong>Messages.</strong> Read and reply to SMS in a window.</li><li><strong>Notifications.</strong> The phone's notifications on the desktop, with their actions; dismiss on one, gone on both.</li><li><strong>Lock the phone</strong>, ring it, find it.</li><li><strong>Jyoti, the other way.</strong> Keep the phone's screen on from the laptop.</li><li><strong>The phone's files.</strong> The same browse-and-edit, undoable, on the phone's storage.</li><li><strong>Battery and signal</strong>, clipboard.</li></ul>
+<h3 id="both-ways"><a class="anchor" href="#both-ways">#</a>Both ways</h3>
+<ul><li><strong>Pair once.</strong> The laptop shows a QR code; the phone scans it; both show the same four emoji; you confirm. From then on they recognise each other.</li><li><strong>Near or far.</strong> On the same network (a Wi-Fi, or the phone's own hotspot, no internet needed) they find each other by an encrypted beacon and talk directly; coming home moves the link off the tunnel by itself. Away, through a tunnel (Cloudflare quick tunnel by default; ngrok or Tailscale), started on demand. They find each other again by themselves; scanning a fresh QR always works too.</li><li><strong>Locked down.</strong> The app opens only with your fingerprint (or your phone's screen lock): its keys are sealed in the Android keystore and never leave its secure hardware. Root on the laptop takes the laptop's own password. Risky actions (typing, the screen, deleting) ask for the fingerprint again. What a phone may do is chosen per capability on the laptop.</li><li><strong>Every action logged, everything undoable.</strong> See <a href="#the-action-log">The action log</a>.</li><li><strong>The road for every Vayu app.</strong> A laptop app registers with ekatva and phones reach it over the same encrypted link, each app only with its own <code>app:&lt;id&gt;</code> grant, every call logged: no pairing, tunnel or keys of its own (<a href="https://ekatva.theyashsawarkar.dev/features/apps/">Apps through ekatva</a>). On the phone, an app asks once and your answer is pinned to how it's signed.</li><li><strong>Built to grow.</strong> Every feature is a <em>capability</em>: one module on each side behind one typed contract. Adding one doesn't touch the others; see <a href="#adding-a-feature">Adding a feature</a>.</li></ul>
+<h2 id="how-it-works"><a class="anchor" href="#how-it-works">#</a>How it works</h2>
+<pre class="code" data-lang=""><code> Laptop                                          Phone
+ ╭─────────────────────────────╮                 ╭───────────────────────────╮
+ │ ekatva daemon (Node)        │  same Wi-Fi:    │ ekatva app (React Native) │
+ │  tRPC server + client       │◀── direct ────▶│  tRPC client + server     │
+ │  agents · desktop · media   │                 │  calls · SMS · notifs     │
+ │  jyoti · files · root      │  away: tunnel   │  lock · files · approvals │
+ │                             │◀── (ciphertext)▶│                           │
+ ├─────────────────────────────┤                 ╰───────────────────────────╯
+ │ Vyom popup (a client)       │        rendezvous: &quot;where are you?&quot;
+ │ waybar capsule · CLI        │        (ntfy topic, encrypted, no content)
+ ╰─────────────────────────────╯</code></pre>
+<ul><li><strong>One typed contract.</strong> Both sides are TypeScript and share <code>packages/protocol</code>: the tRPC routers' types and zod schemas. The laptop serves the main router (agents, desktop, jyoti…); the phone serves its own (calls, SMS, lock…). A renamed field breaks the build, not the phone.</li><li><strong>One encrypted socket.</strong> A WebSocket carries a <a href="https://noiseprotocol.org">Noise</a> session (the handshake WireGuard and WhatsApp use): both sides prove their long-term keys, then every frame is encrypted. tRPC runs inside it unaware; screen video and files are separate encrypted streams beside it.</li><li><strong>Found on the LAN</strong> by an encrypted UDP beacon only the paired phone can read (no name or key in the clear, nothing to follow); <strong>from anywhere</strong> through a tunnel the daemon starts when the phone asks. The phone asks through a rendezvous (an <a href="https://ntfy.sh">ntfy</a> topic) where the laptop posts its current address, encrypted to the phone's key.</li><li><strong>The daemon is always on</strong>, a systemd user service (~40 MB). The window (a Vyom popup) is only a client: closing it changes nothing.</li><li><strong>Agents</strong> come from tmux and Claude Code's hooks: the daemon reads a waiting session's question from its pane, and answers with <code>tmux send-keys</code> after checking the pane still shows that question.</li></ul>
+<h3 id="pairing"><a class="anchor" href="#pairing">#</a>Pairing</h3>
+<ol><li>On the laptop, <code>ekatva pair</code> (or the window) shows a QR code: the laptop's public key, a <strong>one-time token</strong> valid for two minutes, its LAN address and, when away is allowed, a tunnel URL.</li><li>The phone scans it and runs the Noise handshake against that key, so it can only be talking to your laptop. It sends the token and its own key.</li><li>Both screens show the same <strong>four emoji</strong>, derived from both keys. You confirm on the laptop.</li><li>Each side stores the other's public key. Nothing reusable was ever shown on screen: a photo of the QR is worthless a minute later.</li></ol>
+<h2 id="the-action-log"><a class="anchor" href="#the-action-log">#</a>The action log</h2>
+<p>Every action either device performs, whoever asked for it, is written to an <strong>action log</strong>, and every action that can be reversed carries what it takes to reverse it.</p>
+<ul><li><strong>What's in an entry</strong>: when, on which device, who asked (which phone, or you at the keyboard), what (<code>files.remove ~/notes/todo.md</code>), whether it worked, and how to undo it.</li><li><strong>Kept on both devices.</strong> Each device keeps its own log and a mirror of the other's, synced over the link. On the laptop it lives in <code>~/.local/state/ekatva/</code> (readable only by you); on the phone in the app's private storage, encrypted with a keystore key.</li><li><strong>Tamper-evident.</strong> The log is a hash chain: each entry includes the hash of the one before, so changing, removing or reordering an entry breaks the chain, and the mirror on the other device no longer matches.</li><li><strong>No secrets.</strong> Passwords and tokens are replaced by <code>[redacted]</code>; file contents, typed text and the clipboard by their length.</li><li><strong>Undo.</strong> Deleting or overwriting a file first moves the old version to an undo store (kept 30 days or up to 5 GB, both configurable). A rename remembers the old name, a volume change the old volume, jyoti its old level. <code>ekatva undo 42</code>, or one tap on the phone, puts it back. An undo is logged too, and can itself be undone. What can't be reversed (a call placed, an SMS sent, an answer given to Claude) is logged as such.</li><li><strong>Reads are logged too</strong> where they matter: opening a file, reading the clipboard, reading messages. Polling the battery isn't.</li></ul>
+<h2 id="security"><a class="anchor" href="#security">#</a>Security</h2>
+<p>ekatva can type on your laptop and run root commands, so security is the design, not a feature.</p>
+<div class="table"><table><thead><tr><th>Someone…</th><th>What stops them</th></tr></thead><tbody><tr><td>finds the tunnel URL</td><td>A Noise handshake only a paired key completes; attempts are rate-limited and logged; the URL changes each time.</td></tr><tr><td>photographs the QR</td><td>The token works once, for two minutes, and pairing needs matching emoji confirmed on the laptop.</td></tr><tr><td>steals the phone</td><td>The app opens only with your fingerprint or the phone's screen lock (its keys are sealed in the Android keystore and never leave its secure hardware); root on the laptop also needs the laptop's password; risky actions ask again; unpairing on the laptop revokes it at once.</td></tr><tr><td>runs the tunnel or the Wi-Fi</td><td>Sees ciphertext and sizes only: encryption is end to end.</td></tr><tr><td>deletes or changes your files through the phone</td><td>Every change is in the action log on both devices and can be undone; the old version is in the undo store.</td></tr><tr><td>edits the log to hide it</td><td>The hash chain breaks, and the other device's mirror disagrees.</td></tr><tr><td>gets in through a bug</td><td>Capabilities are checked on the laptop for every call; root still goes through dvarapala or polkit, which show exactly what runs; everything is logged to the journal.</td></tr></tbody></table></div>
+<ul><li><strong>Keys</strong>: X25519, ChaCha20-Poly1305 and BLAKE2b from the audited <a href="https://paulmillr.com/noble/">@noble</a> libraries, the same code on both devices; checked byte for byte against an independent Noise implementation in the tests. The phone's private key is sealed by the Android keystore; the laptop's lives in the desktop keyring.</li><li><strong>No passwords on the wire</strong>, except your sudo password when <em>you</em> choose to type it on the phone; it goes end to end into the prompt that asked, and is never logged or stored.</li><li><strong>Root from the phone is a capability you turn on</strong>, per phone, and every use takes the laptop's password.</li></ul>
+<p>Found a hole? Please report it privately; see <a href="https://github.com/Theyashsawarkar/ekatva/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+<h2 id="repository-layout"><a class="anchor" href="#repository-layout">#</a>Repository layout</h2>
+<p>A <a href="https://turbo.build">Turborepo</a> monorepo, TypeScript throughout:</p>
+<pre class="code" data-lang=""><code>apps/
+  daemon/      the laptop service (Node): tRPC server, link, capabilities; the `ekatva` CLI
+  mobile/      the phone app (React Native, Expo)
+  site/        the website and documentation (Astro + Starlight)
+packages/
+  protocol/    the contract: tRPC routers&#x27; types and zod schemas, shared by all
+  link/        Noise handshake, encrypted socket, pairing, QR payload
+  app/         @ekatva/app: for a laptop app in TypeScript to talk through ekatva
+  connect/     @ekatva/connect: the same for a phone app (an Expo module, Android)
+  config/      tsconfig
+clients/
+  python/      ekatva_app.py: the same for a laptop app in Python (one file, stdlib only)
+examples/
+  echo/        the smallest laptop app on ekatva
+  echo-phone/  the smallest phone app on ekatva</code></pre>
+<p>The laptop's window is a <a href="https://github.com/Theyashsawarkar/vyom">Vyom</a> popup in its own repo, <a href="https://github.com/Theyashsawarkar/darpana">Darpaṇa</a>.</p>
+<p>A few Android features have no JavaScript API (placing calls, SMS, the notification listener, locking the screen, a foreground service to stay connected). Those are small Expo native modules in <code>apps/mobile/modules/</code>, each exposing a typed JS API; everything around them is TypeScript.</p>
+<h2 id="development"><a class="anchor" href="#development">#</a>Development</h2>
+<p>Needs Node 22+ and pnpm 10+; the phone app also needs the Android SDK.</p>
+<pre class="code" data-lang="sh"><code>pnpm install
+pnpm dev          # daemon + desktop window, watching
+pnpm test         # every package&#x27;s tests
+pnpm typecheck
+pnpm --filter site dev     # the website, locally
+apps/mobile/scripts/build-apk.sh   # the phone app, signed with your own key (made on first run)
+adb install -r apps/mobile/dist/ekatva.apk</code></pre>
+<h2 id="adding-a-feature"><a class="anchor" href="#adding-a-feature">#</a>Adding a feature</h2>
+<p>A feature is a <strong>capability</strong>: one name, one router in <code>packages/protocol</code>, one handler module on the side that does it, and a screen on the side that asks for it. Capabilities are what a phone is granted, so a new one is off until you allow it. The <a href="https://ekatva.theyashsawarkar.dev/guides/capabilities/">guide on the website</a> walks through one end to end.</p>
+<h2 id="status"><a class="anchor" href="#status">#</a>Status</h2>
+<div class="table"><table><thead><tr><th>Part</th><th>State</th></tr></thead><tbody><tr><td>Design</td><td>done</td></tr><tr><td>Link: Noise, encrypted channel, pairing, emoji</td><td>done, tested</td></tr><tr><td>Protocol: capabilities, tRPC both ways, action log, undo</td><td>done, tested</td></tr><tr><td>Daemon: pairing, files with undo, jyoti, agents, the log, CLI</td><td>done, tested</td></tr><tr><td>From anywhere: tunnel and encrypted rendezvous</td><td>done, tested</td></tr><tr><td>Media: players, volume, brightness</td><td>done, tested</td></tr><tr><td>Screen and input</td><td>planned</td></tr><tr><td>Laptop window (<a href="https://github.com/Theyashsawarkar/darpana">Vyom popup</a>)</td><td>done: the phone at a glance, messages, calls, files, the log, devices and pairing</td></tr><tr><td>Website and documentation</td><td>done: <a href="https://ekatva.theyashsawarkar.dev/">ekatva.theyashsawarkar.dev</a></td></tr><tr><td>Phone app</td><td>core done and tested against the daemon; screens done; first device build next</td></tr><tr><td>Calls, SMS, notifications, lock (native module)</td><td>built; first device test next</td></tr><tr><td>Root approvals from the phone (dvarapala)</td><td>done, tested; polkit (pramana) next</td></tr><tr><td>Replacing KDE Connect in Vayu</td><td>planned</td></tr></tbody></table></div>
+<h2 id="roadmap"><a class="anchor" href="#roadmap">#</a>Roadmap</h2>
+<ol><li><strong>Link and agents</strong>: pairing, LAN and tunnel, agent sessions (answer, reply, new session), jyoti (Akhaṇḍa and Nandādīpa), files both ways with undo, the action log on both devices, media, clipboard, battery, ring and lock.</li><li><strong>Phone as a phone</strong>: calls, SMS, notifications; remote control with the live screen.</li><li><strong>Deeper</strong>: root approvals with the password from the phone, the phone's screen on the laptop (scrcpy), the laptop as the phone's headset.</li><li><strong>Retire KDE Connect</strong> in <a href="https://github.com/Theyashsawarkar/vayu">Vayu</a> once everything it did is covered.</li></ol>
+<h2 id="contributing"><a class="anchor" href="#contributing">#</a>Contributing</h2>
+<p>Issues and pull requests are welcome; read <a href="https://github.com/Theyashsawarkar/ekatva/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> first. Every change gets a <a href="changelog.html">CHANGELOG.md</a> entry.</p>
+<h2 id="license"><a class="anchor" href="#license">#</a>License</h2>
+<p><a href="https://github.com/Theyashsawarkar/ekatva/blob/main/LICENSE">MIT</a></p></article>
+</main>
+<footer class="signoff">
+  <p class="sig">— Yash</p>
+  <p class="note">Thanks for looking. ekatva is one of the tools I use every day in Vayu, and it's free and open source: use it on its own, or with the whole desktop.</p>
+  <div class="row">
+    <span class="small">© 2026 · <a href="https://theyashsawarkar.dev/">Yash Sawarkar</a> · part of <a href="https://vayu.theyashsawarkar.dev/">Vayu</a> · MIT licence</span>
+    <nav class="links" aria-label="Project">
+      <a class="fl gh" href="https://github.com/Theyashsawarkar/ekatva" aria-label="GitHub"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg></span><span class="lb" aria-hidden="true"><span class="t">GitHub</span></span></a>
+      <a class="fl rel" href="https://github.com/Theyashsawarkar/ekatva/releases" aria-label="Releases"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Releases</span></span></a>
+      <a class="fl bug" href="https://github.com/Theyashsawarkar/ekatva/issues" aria-label="Report a problem"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6.5V5a4 4 0 0 1 8 0v1.5"/><rect x="6" y="6.5" width="12" height="13" rx="6"/><path d="M12 11v8.5M3 12h3M18 12h3M4 7l2.5 1.5M20 7l-2.5 1.5M4 18l2.5-1.5M20 18l-2.5-1.5"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Report a problem</span></span></a>
+    </nav>
+  </div>
+</footer>
+<nav class="dock" aria-label="Sections">
+  <a class="home" href="index.html#top" aria-label="ekatva, to the top"><img src="assets/logo.svg" alt="" width="34" height="34"></a>
+  <div class="tabs">
+    <a href="index.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="M10 9.5v5l4.5-2.5Z" fill="currentColor"/></svg><span class="lb">Home</span></a>
+    <a href="guide.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Guide</span></a>
+    <a href="changelog.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg><span class="lb">Changelog</span></a>
+    <a href="handbook.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Handbook</span></a>
+    <a href="https://github.com/Theyashsawarkar/ekatva"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg><span class="lb">GitHub</span></a>
+  </div>
+</nav>
+</body>
+</html>

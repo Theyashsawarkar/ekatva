@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ekatva: Your phone and your laptop as one device: pair once with a QR code, then each controls the other, end-to-end encrypted.</title>
+<meta name="description" content="Your phone and your laptop as one device: pair once with a QR code, then each controls the other, end-to-end encrypted.">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="ekatva: Your phone and your laptop as one device: pair once with a QR code, then each controls the other, end-to-end encrypted.">
+<meta property="og:description" content="Your phone and your laptop as one device: pair once with a QR code, then each controls the other, end-to-end encrypted.">
+<meta property="og:image" content="https://ekatva.theyashsawarkar.dev/assets/tour/poster.webp">
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/tiro-vayu.woff2" as="font" type="font/woff2" crossorigin>
+<script>/* the page waits, hidden, for its fonts (home.js then adds "ready"); if that never comes, show it anyway */
+document.documentElement.classList.add("js");setTimeout(function(){document.documentElement.classList.add("ready")},2500)</script>
+<link rel="stylesheet" href="assets/home.css">
+<script src="assets/home.js" defer></script>
+</head>
+<body id="top">
+<canvas class="breeze" aria-hidden="true"></canvas>
+<header class="hero">
+  <a class="brand" href="#top" aria-label="ekatva"><img class="logo tile" src="assets/logo.svg" alt="" width="76" height="76"><span aria-hidden="true">ekatva</span></a>
+  <h1 class="verse long" lang="sa"><span class="sr-only" lang="en">ekatva. </span><span class="l1">यस्मिन्सर्वाणि भूतान्यात्मैवाभूद्विजानतः ।</span><span class="l2">तत्र को मोहः कः शोक एकत्वमनुपश्यतः ॥</span></h1>
+  <p class="gloss">When all beings have become one&#x27;s own self, what confusion or sorrow is left for one who sees oneness?<cite>Īśa Upaniṣad 7</cite></p>
+  <div class="hero-row">
+    <div class="pitch">
+      <p class="lead">Your phone and your laptop, as one device.</p>
+      <p class="more">Pair once with a QR code; then each controls the other, on the same Wi-Fi or from anywhere, end-to-end encrypted. Calls, messages, files, the clipboard, Jyoti, and AI agents that reach your phone only when you allow it.</p>
+      <div class="cta"><a class="btn primary" href="#install">Install ekatva</a><a class="btn" href="#features">See what it does</a></div>
+    </div>
+    <figure class="video still cut" id="tour"><img src="assets/tour/still.webp" alt="ekatva: Your phone and your laptop as one device: pair once with a QR code, then each controls the other, end-to-end encrypted." loading="eager"></figure>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="why" class="block" aria-labelledby="why-h">
+    <div class="head"><h2 id="why-h">Made to stay out of your way</h2><p>What ekatva is built around.</p></div>
+    <div class="ideas glass"><div class="idea"><span class="orb" aria-hidden="true"><svg class="" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="3"/><path d="M11 18h2"/></svg></span><h3>Pair once, from anywhere</h3><p>A QR code pairs them; after that they find each other on the same Wi-Fi or across the internet.</p></div><div class="idea"><span class="orb" aria-hidden="true"><svg class="" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6Z"/><path d="m8.8 12 2.2 2.2 4.2-4.4"/></svg></span><h3>End-to-end encrypted</h3><p>Your phone's keys open only after your fingerprint; nothing in between can read what passes.</p></div><div class="idea"><span class="orb" aria-hidden="true"><svg class="" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="7" width="15" height="12" rx="4"/><path d="M12 3.5V7M9.5 12.5h.01M14.5 12.5h.01M9.5 16h5"/></svg></span><h3>Agents ask first</h3><p>AI agents can reach your phone: messages and calls wait for your yes, and every action is written to the log.</p></div></div>
+  </section>
+  <section id="features" class="block" aria-labelledby="features-h">
+    <div class="head"><h2 id="features-h">What it does</h2><p>### For your AI agents, on the laptop</p></div>
+    <div class="group glass"><div class="feats"><div class="feat"><b><code>ekatva mcp</code></b><span>Claude Code (or any MCP client) can check the phone, ring or lock it, read SMS, use its clipboard and files.</span></div><div class="feat"><b>Agents.</b><span>Every Claude Code session (and other agents in tmux): what it's doing, what it's asking.</span></div><div class="feat"><b>Root, from your pocket.</b><span>When an agent needs <code>sudo</code> (through <a href="https://github.com/Theyashsawarkar/dvarapala">dvarapala</a>) or an app needs admin rights (through <a href="https://github.com/Theyashsawarkar/pramana">pramana</a>), the…</span></div><div class="feat"><b>Jyoti</b><span>(ज्योति, the flame).</span></div><div class="feat"><b>Control.</b><span>The screen, live.</span></div><div class="feat"><b>Media.</b><span><a href="https://github.com/Theyashsawarkar/nada">nāda</a> and <a href="https://github.com/Theyashsawarkar/drishya">drishya</a> (or any MPRIS player): what's playing, play, pause, skip, seek.</span></div><div class="feat"><b>All your files.</b><span>Browse, open, create, edit, rename, move, copy and delete anything in your home folder from the phone.</span></div><div class="feat"><b>Clipboard.</b><span>One clipboard across both.</span></div><div class="feat"><b>At a glance.</b><span>Battery, CPU, temperature, what's playing, what's waiting.</span></div><div class="feat"><b>Calls.</b><span>Dial from the laptop.</span></div><div class="feat"><b>Messages.</b><span>Read and reply to SMS in a window.</span></div><div class="feat"><b>Notifications.</b><span>The phone's notifications on the desktop, with their actions.</span></div><div class="feat"><b>Lock the phone</b><span>, ring it, find it.</span></div><div class="feat"><b>Jyoti, the other way.</b><span>Keep the phone's screen on from the laptop.</span></div><div class="feat"><b>The phone's files.</b><span>The same browse-and-edit, undoable, on the phone's storage.</span></div><div class="feat"><b>Battery and signal</b><span>, clipboard.</span></div><div class="feat"><b>Pair once.</b><span>The laptop shows a QR code.</span></div><div class="feat"><b>Near or far.</b><span>On the same network (a Wi-Fi, or the phone's own hotspot, no internet needed) they find each other by an encrypted beacon and talk directly.</span></div><div class="feat"><b>Locked down.</b><span>The app opens only with your fingerprint (or your phone's screen lock): its keys are sealed in the Android keystore and never leave its secure hardware.</span></div><div class="feat"><b>Every action logged, everything undoable.</b><span>See <a href="#the-action-log">The action log</a>.</span></div><div class="feat"><b>The road for every Vayu app.</b><span>A laptop app registers with ekatva and phones reach it over the same encrypted link, each app only with its own <code>app:&lt;id&gt;</code> grant, every call logged: no pairing, tunnel or keys of its own…</span></div><div class="feat"><b>Built to grow.</b><span>Every feature is a <em>capability</em>: one module on each side behind one typed contract.</span></div></div></div>
+  </section>
+  <section id="install" class="block" aria-labelledby="install-h">
+    <div class="head"><h2 id="install-h">Install ekatva</h2><p>One line with kosha, or by hand from the repository.</p></div>
+    <div class="chan" role="radiogroup" aria-label="How to install" data-repo="Theyashsawarkar/ekatva"><button class="ch glass" type="button" role="radio" aria-checked="true" data-cmd="git clone https://github.com/Theyashsawarkar/ekatva &amp;&amp; cd ekatva &amp;&amp; pnpm install &amp;&amp; pnpm build"><span class="top"><span class="dot" aria-hidden="true"></span><span class="name">The laptop</span><span class="ver"></span></span><span class="what">The daemon, from source: Linux with systemd, Node 22 or newer and pnpm.</span><span class="tag good">Start here</span></button><button class="ch glass" type="button" role="radio" aria-checked="false" tabindex="-1" data-cmd="apps/mobile/scripts/build-apk.sh &amp;&amp; adb install -r apps/mobile/dist/ekatva.apk"><span class="top"><span class="dot" aria-hidden="true"></span><span class="name">The phone</span><span class="ver"></span></span><span class="what">Built from the same code, signed with your own key; installed over USB.</span><span class="tag wait">Then pair with the QR code</span></button></div>
+    <pre class="snippet"><code id="install-cmd">git clone https://github.com/Theyashsawarkar/ekatva &amp;&amp; cd ekatva &amp;&amp; pnpm install &amp;&amp; pnpm build</code><button class="copy" type="button">Copy</button></pre>
+    <div class="checks">
+      
+      <div><h3>It does</h3><p class="row"><i class="ok" aria-hidden="true">✓</i><span>Installs the newest release of ekatva</span></p><p class="row"><i class="ok" aria-hidden="true">✓</i><span>Brings what it depends on</span></p><p class="row"><i class="ok" aria-hidden="true">✓</i><span><code>kosha update</code> keeps it current; <code>kosha remove</code> takes it away</span></p></div>
+      <div><h3>If something fails</h3>
+        
+        <p class="row"><i class="look" aria-hidden="true">!</i><span><a href="https://github.com/Theyashsawarkar/ekatva/issues">Troubleshooting</a> lists known problems</span></p>
+        <p class="row"><i class="look" aria-hidden="true">!</i><span><a href="https://github.com/Theyashsawarkar/ekatva/issues">Report a problem</a> on GitHub</span></p></div>
+    </div>
+  </section>
+  <section id="docs" class="block" aria-labelledby="docs-h">
+    <div class="head"><h2 id="docs-h">Read more</h2></div>
+    <nav class="bento n2" aria-labelledby="docs-h"><a class="bx glass b-guide" href="handbook.html"><h3>The handbook</h3><p>Every feature, guide and reference, page by page.</p><span class="art lines" aria-hidden="true"><span>Getting started</span><span>Features</span><span>Guides</span><span>Reference</span><span>Security</span></span></a><a class="bx glass b-log" href="changelog.html"><h3>Changelog</h3><p>What changed and why, newest first.</p><span class="art logline"><time>Unreleased</time><span>An agent&#x27;s question rises as a sheet, wherever you are in the app: a question on an agent&#x27;s screen (Claude Code&#x27;s, i</span></span></a></nav>
+  </section>
+  <section id="family" class="block" aria-labelledby="family-h">
+    <div class="head"><h2 id="family-h">Part of Vayu</h2><p>ekatva is one of <a href="https://vayu.theyashsawarkar.dev/">Vayu</a>'s tools, a keyboard-driven Arch Linux desktop. Each is its own project; these sit beside it.</p></div>
+    <div class="group glass"><div class="list three-col"><a class="tool" href="https://kosha.theyashsawarkar.dev/"><img src="https://kosha.theyashsawarkar.dev/assets/logo.svg" alt="" width="40" height="40" loading="lazy"><div><b>kosha</b><span>package manager</span></div></a><a class="tool" href="https://nada.theyashsawarkar.dev/"><img src="https://nada.theyashsawarkar.dev/assets/logo.svg" alt="" width="40" height="40" loading="lazy"><div><b>nada</b><span>music player</span></div></a><a class="tool" href="https://drishya.theyashsawarkar.dev/"><img src="https://drishya.theyashsawarkar.dev/assets/logo.svg" alt="" width="40" height="40" loading="lazy"><div><b>drishya</b><span>video player</span></div></a><a class="tool" href="https://darshan.theyashsawarkar.dev/"><img src="https://darshan.theyashsawarkar.dev/assets/logo.svg" alt="" width="40" height="40" loading="lazy"><div><b>darshan</b><span>document viewer</span></div></a><a class="tool" href="https://sangam.theyashsawarkar.dev/"><img src="https://sangam.theyashsawarkar.dev/assets/logo.svg" alt="" width="40" height="40" loading="lazy"><div><b>sangam</b><span>pull requests in the terminal</span></div></a><a class="tool" href="https://narada.theyashsawarkar.dev/"><img src="https://narada.theyashsawarkar.dev/assets/logo.svg" alt="" width="40" height="40" loading="lazy"><div><b>narada</b><span>mail and chat in the terminal</span></div></a><a class="tool" href="https://pattan.theyashsawarkar.dev/"><img src="https://pattan.theyashsawarkar.dev/assets/logo.svg" alt="" width="40" height="40" loading="lazy"><div><b>pattan</b><span>ports and tunnels</span></div></a><a class="tool" href="https://nauka.theyashsawarkar.dev/"><img src="https://nauka.theyashsawarkar.dev/assets/logo.svg" alt="" width="40" height="40" loading="lazy"><div><b>nauka</b><span>Docker in the terminal</span></div></a></div></div>
+  </section>
+</main>
+
+<footer class="signoff">
+  <p class="sig">— Yash</p>
+  <p class="note">Thanks for looking. ekatva is one of the tools I use every day in Vayu, and it's free and open source: use it on its own, or with the whole desktop.</p>
+  <div class="row">
+    <span class="small">© 2026 · <a href="https://theyashsawarkar.dev/">Yash Sawarkar</a> · part of <a href="https://vayu.theyashsawarkar.dev/">Vayu</a> · MIT licence</span>
+    <nav class="links" aria-label="Project">
+      <a class="fl gh" href="https://github.com/Theyashsawarkar/ekatva" aria-label="GitHub"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg></span><span class="lb" aria-hidden="true"><span class="t">GitHub</span></span></a>
+      <a class="fl rel" href="https://github.com/Theyashsawarkar/ekatva/releases" aria-label="Releases"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Releases</span></span></a>
+      <a class="fl bug" href="https://github.com/Theyashsawarkar/ekatva/issues" aria-label="Report a problem"><span class="ic"><svg class="" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6.5V5a4 4 0 0 1 8 0v1.5"/><rect x="6" y="6.5" width="12" height="13" rx="6"/><path d="M12 11v8.5M3 12h3M18 12h3M4 7l2.5 1.5M20 7l-2.5 1.5M4 18l2.5-1.5M20 18l-2.5-1.5"/></svg></span><span class="lb" aria-hidden="true"><span class="t">Report a problem</span></span></a>
+    </nav>
+  </div>
+</footer>
+<nav class="dock" aria-label="Sections">
+  <a class="home" href="index.html#top" aria-label="ekatva, to the top"><img src="assets/logo.svg" alt="" width="34" height="34"></a>
+  <div class="tabs">
+    <a href="#tour"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="M10 9.5v5l4.5-2.5Z" fill="currentColor"/></svg><span class="lb">Tour</span></a>
+    <a href="#features"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.4 5 5.4.6-4 3.7 1.1 5.4L12 15.5l-4.9 2.7 1.1-5.4-4-3.7 5.4-.6Z"/></svg><span class="lb">Features</span></a>
+    <a href="#install"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5"/><path d="M5 20h14"/></svg><span class="lb">Install</span></a>
+    <a href="#docs"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Docs</span></a>
+    <a href="handbook.html"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5c3-1.3 6.2-1.3 9.5.8 3.3-2.1 6.5-2.1 9.5-.8v13c-3-1.3-6.2-1.3-9.5.8-3.3-2.1-6.5-2.1-9.5-.8Z"/><path d="M12 6.3v13"/></svg><span class="lb">Handbook</span></a>
+    <a href="https://github.com/Theyashsawarkar/ekatva"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg><span class="lb">GitHub</span></a>
+  </div>
+</nav>
+</body>
+</html>
