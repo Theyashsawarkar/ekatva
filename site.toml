@@ -66,3 +66,33 @@ label = "Handbook"
 href = "handbook.html"
 icon = "docs"
 key = "handbook"
+
+# the tour on the home page (made by ~/dotfiles/tour: make.sh ekatva /home/yash/.cache/vayu-tours/wt-pub/ekatva); times in seconds
+[tour]
+len = 29
+label = "A 29 second tour of ekatva: your laptop, on your phone, your agents, from anywhere, the laptop's files"
+
+[[tour.chapters]]
+t = 0
+name = "ekatva"
+keys = []
+
+[[tour.chapters]]
+t = 3.8
+name = "Your laptop, on your phone"
+keys = []
+
+[[tour.chapters]]
+t = 11.6
+name = "Your agents, from anywhere"
+keys = []
+
+[[tour.chapters]]
+t = 18.7
+name = "The laptop's files"
+keys = []
+
+[[tour.chapters]]
+t = 24.6
+name = "Install"
+keys = []
