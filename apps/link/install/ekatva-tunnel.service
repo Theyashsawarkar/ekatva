@@ -14,7 +14,9 @@ Group=ekatva
 EnvironmentFile=/var/lib/ekatva/tunnel/env
 # --protocol http2: QUIC keeps the CPU awake ~44 times a second per edge
 # connection with nothing flowing; HTTP/2 idles at ~2.
-ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:47100 run --credentials-file /var/lib/ekatva/tunnel/credentials.json ${TUNNEL_ID}
+# --grace-period: it waits this long for open requests at a stop. The default,
+# 30 s, held every power-off for 10 to 12 s after everything else had stopped.
+ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --grace-period 1s --protocol http2 --url http://127.0.0.1:47100 run --credentials-file /var/lib/ekatva/tunnel/credentials.json ${TUNNEL_ID}
 StateDirectory=ekatva
 Restart=always
 RestartSec=5
