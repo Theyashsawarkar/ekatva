@@ -301,7 +301,7 @@ export function mcpServer(
     "app_shelf",
     "The builds on ekatva's app shelf on this laptop (what agents published for the phone): name, version, size, who put it there and when.",
     {},
-    async () => json(await api.admin.shelf.list.query()),
+    async () => json((await api.admin.shelf.list.query()).map(({ icon: _icon, ...it }) => it)),
   );
   tool(
     "phone_apps",

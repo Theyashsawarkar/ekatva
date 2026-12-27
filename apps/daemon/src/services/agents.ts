@@ -22,7 +22,7 @@ import {
 import { TRPCError } from "@trpc/server";
 import { expand, home, tilde } from "../paths.js";
 import { backgroundAgents, readScreen, readyForInput } from "./agentScreen.js";
-import { transcript } from "./agentTranscript.js";
+import { transcript, writing } from "./agentTranscript.js";
 import { ClaudeHistory } from "./claudeHistory.js";
 import { type ClaudeSession, ClaudeSessions, within } from "./claudeSessions.js";
 import { debounce } from "./lineChild.js";
@@ -197,6 +197,7 @@ export class AgentsService {
         question: screen.question
           ? {
               text: screen.question.text,
+              context: screen.question.context,
               options: screen.question.options,
               hash: screen.question.hash,
             }
@@ -405,25 +406,39 @@ export class AgentsService {
     }
   }
 
-  /** The latest items, then each change, looked for every second. */
+  /**
+   * The latest items, then each change: looked for every second, twice a
+   * second while it works (what it's writing comes from its screen).
+   */
   async *follow(id: string, signal: AbortSignal | undefined): AsyncGenerator<AgentUpdate> {
     let was: { h: ClaudeHistory; epoch: number; version: number; from: number } | null = null;
     let said = "";
     while (!signal?.aborted) {
       const { claude, history: h } = await this.richOf(id);
-      const screen = await this.capture(id, 60);
-      const status = claude.status === "idle" ? null : transcript(screen).status;
-      const queued = claude.status === "idle" ? [] : h.queued(claude.startedAt);
+      const busy = claude.status !== "idle";
+      const screen = busy ? await this.capture(id, 60) : "";
+      const seen = busy ? transcript(screen) : null;
+      const status = seen?.status ?? null;
+      const queued = busy ? h.queued(claude.startedAt) : [];
       const reset: boolean = !was || was.h !== h || was.epoch !== h.epoch;
       const from: number = reset || !was ? Math.max(0, h.total - 60) : was.from;
       const items = reset || !was ? h.items(from, h.total) : h.since(was.version, from);
-      const rest = JSON.stringify([status, queued]);
+      const live = seen ? writing(seen.blocks, saidLately(h)) : null;
+      const rest = JSON.stringify([status, queued, live]);
       if (reset || items.length || rest !== said)
-        yield { reset, epoch: epochOf(claude, h), total: h.total, items, queued, status };
+        yield {
+          reset,
+          epoch: epochOf(claude, h),
+          total: h.total,
+          items,
+          queued,
+          status,
+          writing: live,
+        };
       was = { h, epoch: h.epoch, version: h.version, from };
       said = rest;
       await new Promise<void>((res) => {
-        const t = setTimeout(done, 1000);
+        const t = setTimeout(done, busy ? 500 : 1000);
         function done() {
           clearTimeout(t);
           signal?.removeEventListener("abort", done);
@@ -530,7 +545,9 @@ export class AgentsService {
     void this.refresh().catch(() => undefined);
     return {
       value: null,
-      summary: `Answered "${chosen.label}" in ${s.name}: ${s.question.text}`,
+      summary: `Answered "${chosen.label}" in ${s.name}: ${s.question.text}${
+        s.question.context ? ` (${s.question.context.split("\n").slice(0, 2).join(": ")})` : ""
+      }`,
     };
   }
 
@@ -827,4 +844,15 @@ export function withAttachments(text: string, files: string[]): string {
   if (!body)
     throw new TRPCError({ code: "BAD_REQUEST", message: "say something, or attach a file" });
   return body;
+}
+
+/**
+ * What it said lately (saved): this turn's replies, and the last turns' too,
+ * in case your message has scrolled off its screen and an older reply is the
+ * last one there.
+ */
+function saidLately(h: ClaudeHistory): string[] {
+  return h
+    .items(Math.max(0, h.total - 80), h.total)
+    .flatMap((it) => (it.kind === "says" ? [it.text] : []));
 }

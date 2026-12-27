@@ -14,6 +14,8 @@
  *   session → link  data {conn, port}+bytes · control {conn, msg} · close {conn, reason, code?}
  *                   call {id, m, p}: devices.list|put|remove, online, pair.token, pair.decide
  */
+
+import { existsSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { fromB64u, type Hello, type PortChannel, utf8 } from "@ekatva/link";
 import type { DeviceRecord } from "./devices.js";
@@ -22,6 +24,26 @@ import type { DeviceRecord } from "./devices.js";
 export const LINK_SOCKET = process.env.EKATVA_LINK_SOCKET ?? "/run/ekatva/session.sock";
 /** Present once the link is installed: the daemon then never listens itself. */
 export const LINK_UNIT = "/etc/systemd/system/ekatva-link.service";
+
+/**
+ * Whether this daemon is the session's and attaches to the installed link.
+ * Only the real session's daemon does (its runtime dir is /run/user/<uid>):
+ * a daemon in a throwaway one (the demo and test scripts' made-up laptops)
+ * runs on its own unless pointed at a link (EKATVA_LINK_SOCKET), and
+ * EKATVA_LINK=off always keeps one on its own. On 2026-12-14 the emulator
+ * demo's daemon attached to the real ekatva-link and took turns with the real
+ * session for twelve minutes, the phone's link flapping each time.
+ */
+export function attachesToLink(
+  env: NodeJS.ProcessEnv = process.env,
+  installed = existsSync(LINK_UNIT),
+  uid = process.getuid?.() ?? -1,
+): boolean {
+  if (!installed || env.EKATVA_LINK === "off") return false;
+  if (env.EKATVA_LINK_SOCKET) return true;
+  const run = env.XDG_RUNTIME_DIR;
+  return !run || run.replace(/\/+$/, "") === `/run/user/${uid}`;
+}
 
 type Header = Record<string, unknown> & { t: string };
 

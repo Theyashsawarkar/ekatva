@@ -20,7 +20,7 @@ import WebSocket from "ws";
 import { loadConfig } from "./config.js";
 import { Daemon, VERSION } from "./daemon.js";
 import { loadIdentity } from "./identity.js";
-import { LINK_SOCKET, LINK_UNIT } from "./link.js";
+import { attachesToLink, LINK_SOCKET } from "./link.js";
 import { LINK_APP, stageLink } from "./linkStage.js";
 import { activatedFd, forgetActivation } from "./mcpSocket.js";
 import { dirs, mcpSocketPath, socketPath } from "./paths.js";
@@ -379,7 +379,7 @@ async function main(argv: string[]): Promise<void> {
       keepTunnel: config.tunnel.mode === "always",
       // Installed (ekatva link install): the link holds the phones, this attaches
       // (waiting for it if it isn't up yet: never listening in its place).
-      ...(existsSync(LINK_UNIT) ? { link: LINK_SOCKET } : {}),
+      ...(attachesToLink() ? { link: LINK_SOCKET } : {}),
     });
     await d.start();
     console.error(`identity in the ${where}`);

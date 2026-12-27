@@ -169,6 +169,8 @@ class EkatvaPhoneModule : Module() {
     Function("takeShared") { Shared.read(context, appContext.currentActivity?.intent) }
 
     OnCreate {
+      // Before JS opens its first WebSocket (see LinkSockets).
+      LinkSockets.install()
       Notifications.listener = { n ->
         awake()
         sendEvent("onNotification", n)

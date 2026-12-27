@@ -69,16 +69,31 @@ function fake(opts: { answer?: "yes" | "no"; damaged?: number; progress?: boolea
   // The laptop's shelf: one build of 7 bytes, read 3 at a time ("abcdefg").
   const bytes = "abcdefg";
   let connected = true;
+  let drops = 0;
+  let clock = 1000;
   const reads: number[] = [];
   const shelf = () =>
     connected
       ? async (_id: string, offset: number, length: number) => {
           reads.push(offset);
+          if (drops > 0) {
+            drops--;
+            throw new Error("Unknown error");
+          }
           const part = bytes.slice(offset, offset + Math.min(length, 3));
           return { data: btoa(part), eof: offset + part.length >= bytes.length };
         }
       : null;
-  const pk = new PhonePackages(fs, kv, host, shelf, () => 1000);
+  const pk = new PhonePackages(
+    fs,
+    kv,
+    host,
+    shelf,
+    () => clock,
+    async (ms) => {
+      clock += ms;
+    },
+  );
   const item = (): ShelfItem => ({
     id: `${apk.package}@${apk.versionCode}`,
     package: apk.package,
@@ -102,6 +117,9 @@ function fake(opts: { answer?: "yes" | "no"; damaged?: number; progress?: boolea
     reads,
     offline: () => {
       connected = false;
+    },
+    drop: (n: number) => {
+      drops = n;
     },
     set: (a: Partial<typeof apk>) => {
       apk = { ...apk, ...a };
@@ -201,6 +219,21 @@ describe("every app sent gets installed", () => {
     expect(g.phone.size).toBe(0);
   });
 
+  it("waits for the laptop when the link drops mid-download, and goes on from the same byte", async () => {
+    const t = fake();
+    t.drop(2);
+    const done = await t.send();
+    expect(done.value.outcome).toBe("installed");
+    // the first piece failed twice, then was asked again from 0; the rest followed
+    expect(t.reads).toEqual([0, 0, 0, 3, 6]);
+  });
+
+  it("gives up after two minutes without the laptop, saying so", async () => {
+    const t = fake();
+    t.drop(1000);
+    await expect(t.send()).rejects.toThrow("the laptop stopped answering for two minutes");
+  });
+
   it("installs one at a time, in the order sent; the rest wait", async () => {
     const f = fake();
     const order: string[] = [];
@@ -231,6 +264,69 @@ describe("every app sent gets installed", () => {
     expect(jobs[0]?.stage).toBe("done");
     f.pk.dismiss(jobs[0]!.id);
     expect(jobs).toEqual([]);
+  });
+
+  it("installs again from the kept download when the install failed: no second download", async () => {
+    const opts: { answer: "yes" | "no" } = { answer: "no" };
+    const f = fake(opts);
+    let jobs: InstallJob[] = [];
+    f.pk.watch((j) => {
+      jobs = j;
+    });
+    expect((await f.send()).value.outcome).toBe("cancelled");
+    expect(jobs[0]).toMatchObject({ stage: "failed", failedAt: "install" });
+    // The checked download waits on the phone for Install again.
+    expect(await f.fs.stat("/cache/apks/dev.example.notes-1.apk")).toBeTruthy();
+    opts.answer = "yes";
+    expect((await f.pk.retry(jobs[0]!.id)).value.outcome).toBe("installed");
+    expect(f.reads).toEqual([0, 3, 6]);
+    expect(jobs[0]?.stage).toBe("done");
+    // Installed: the copy goes.
+    expect(await f.fs.stat("/cache/apks/dev.example.notes-1.apk")).toBeNull();
+  });
+
+  it("downloads again only when the kept download is gone or damaged", async () => {
+    const opts: { answer: "yes" | "no" } = { answer: "no" };
+    const f = fake(opts);
+    let jobs: InstallJob[] = [];
+    f.pk.watch((j) => {
+      jobs = j;
+    });
+    await f.send();
+    await f.fs.remove("/cache/apks/dev.example.notes-1.apk");
+    opts.answer = "yes";
+    expect((await f.pk.retry(jobs[0]!.id)).value.outcome).toBe("installed");
+    expect(f.reads).toEqual([0, 3, 6, 0, 3, 6]);
+  });
+
+  it("says an update is an update, and dismissing a failed one deletes its download", async () => {
+    const opts: { answer: "yes" | "no"; progress: boolean } = { answer: "yes", progress: true };
+    const f = fake(opts);
+    await f.send();
+    f.set({ versionName: "1.1", versionCode: 2 });
+    opts.answer = "no";
+    let jobs: InstallJob[] = [];
+    f.pk.watch((j) => {
+      jobs = j;
+    });
+    await f.send();
+    expect(f.notes).toContain("Updating Notes 1.1 | Android may ask you | 0/0");
+    const failed = jobs.find((j) => j.stage === "failed");
+    expect(failed).toMatchObject({ failedAt: "install", update: true });
+    f.pk.dismiss(failed!.id);
+    expect(await f.fs.stat("/cache/apks/dev.example.notes-2.apk")).toBeNull();
+  });
+
+  it("a download that failed is downloaded again on Try again", async () => {
+    const f = fake({ damaged: 3 });
+    let jobs: InstallJob[] = [];
+    f.pk.watch((j) => {
+      jobs = j;
+    });
+    await expect(f.send()).rejects.toThrow();
+    expect(jobs[0]).toMatchObject({ stage: "failed", failedAt: "download" });
+    await f.pk.retry(jobs[0]!.id);
+    expect(f.reads.length).toBe(12);
   });
 
   it("shows its progress in one notification, updated in place, then how it ended", async () => {

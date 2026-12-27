@@ -1,6 +1,14 @@
 import type { AgentItem, AgentUpdate } from "@ekatva/protocol";
 import { describe, expect, it } from "vitest";
-import { applyUpdate, type Feed, hasOlder, prepend, rows, talkOnly } from "../src/core/agent-feed";
+import {
+  applyUpdate,
+  type Feed,
+  hasOlder,
+  prepend,
+  rows,
+  talkOnly,
+  turnSteps,
+} from "../src/core/agent-feed";
 import { markdown, spans } from "../src/core/markdown";
 
 const says = (n: number, text = `s${n}`): AgentItem => ({ kind: "says", n, at: 0, text });
@@ -113,5 +121,46 @@ describe("the chat: the conversation only", () => {
       "says",
       "you",
     ]);
+  });
+});
+
+describe("the turn it's on", () => {
+  const tool = (n: number, title: string): AgentItem => ({
+    kind: "tool",
+    n,
+    at: n,
+    name: "Bash",
+    title,
+    detail: "",
+    state: "ok",
+    output: "",
+    cut: false,
+  });
+  it("is the steps since your last message, oldest first", () => {
+    const items: AgentItem[] = [
+      { kind: "you", n: 0, at: 0, text: "first", images: 0 },
+      tool(1, "old step"),
+      { kind: "says", n: 2, at: 2, text: "done" },
+      { kind: "you", n: 3, at: 3, text: "fix it", images: 0 },
+      tool(4, "ls"),
+      { kind: "says", n: 5, at: 5, text: "looking" },
+      tool(6, "pnpm test"),
+    ];
+    expect(turnSteps(items).map((t) => t.kind === "tool" && t.title)).toEqual(["ls", "pnpm test"]);
+    expect(turnSteps(items.slice(0, 4))).toEqual([]);
+  });
+  it("keeps what it's writing from the latest push", () => {
+    const u = (writing: string | null): AgentUpdate => ({
+      reset: true,
+      epoch: "e",
+      total: 0,
+      items: [],
+      queued: [],
+      status: "Working",
+      writing,
+    });
+    const f = applyUpdate(null, u("Two tests fail"));
+    expect(f.writing).toBe("Two tests fail");
+    expect(applyUpdate(f, u(null)).writing).toBeNull();
   });
 });

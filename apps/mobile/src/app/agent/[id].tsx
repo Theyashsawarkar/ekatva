@@ -19,10 +19,11 @@ import {
 } from "react-native";
 import Reanimated, { FadeIn } from "react-native-reanimated";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import { hasOlder, type Row, rows, talkOnly } from "../../core/agent-feed";
+import { hasOlder, type Row, rows, talkOnly, turnSteps } from "../../core/agent-feed";
 import { cached } from "../../core/unchanged";
 import { Blocks, stateOf } from "../../ui/agent-blocks";
 import { AttachmentChips, AttachSheet, useAttachments } from "../../ui/agents/attachments";
+import { LiveTurn, Queued } from "../../ui/agents/live";
 import { nameOf, Spin } from "../../ui/agents/parts";
 import { QuestionDock } from "../../ui/agents/question-dock";
 import { RenameSheet } from "../../ui/agents/rename";
@@ -31,7 +32,7 @@ import { HistoryRow } from "../../ui/agents/rows";
 import { useFeed } from "../../ui/agents/use-feed";
 import { errorText } from "../../ui/errors";
 import { Icon } from "../../ui/icon";
-import { Navbar, Pill, Txt, toast } from "../../ui/lac";
+import { Navbar, Txt, toast } from "../../ui/lac";
 import { markSeen } from "../../ui/seen";
 import { useApp, useLink, usePoll } from "../../ui/state";
 import { font, k } from "../../ui/theme";
@@ -135,18 +136,22 @@ export default function Agent() {
   const canSend = (!!reply.trim() || files.paths.length > 0) && !files.busy && !!client && !sending;
 
   const queued = rich ? (feed.feed?.queued ?? []) : [];
+  // The turn it's on: the steps since your last message, drawn live under the chat.
+  const steps = useMemo(() => turnSteps(feed.feed?.items ?? []), [feed.feed?.items]);
   const rename = (name: string) =>
     act(
       () =>
         client?.agents.rename.mutate({ id, name }) ?? Promise.reject(new Error("not connected")),
       "Renamed",
     );
-  const answer = (key: string, label: string) =>
-    client &&
-    void act(
-      () => client.agents.answer.mutate({ id, option: key, questionHash: a?.question?.hash ?? "" }),
-      `Answered: ${label.length > 24 ? `${label.slice(0, 22)}…` : label}`,
-    );
+  // The hash of the question you answered, not whatever is on screen by the time it's sent.
+  const answer = (key: string, label: string, hash: string) =>
+    client
+      ? act(
+          () => client.agents.answer.mutate({ id, option: key, questionHash: hash }),
+          `Answered: ${label.length > 24 ? `${label.slice(0, 22)}…` : label}`,
+        )
+      : undefined;
   // Claude before it has a history (just started): not its raw screen, a calm panel.
   const starting = view === "chat" && a?.agent === "claude" && !a.rich;
   // Just started from New session: one continuous view, your first message and how
@@ -242,24 +247,15 @@ export default function Agent() {
               initialNumToRender={14}
               windowSize={9}
               ListHeaderComponent={
-                <View style={{ gap: 12, paddingTop: 8 }}>
-                  {feed.feed?.status || working ? (
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                      <Spin size={16} />
-                      <Txt size={14} color={k.sage} lines={1} style={{ flex: 1 }}>
-                        {feed.feed?.status ?? a?.activity ?? "Working"}
-                      </Txt>
-                    </View>
-                  ) : null}
-                  {(a?.background ?? []).map((b) => (
-                    <Txt key={b.name} size={13} color={k.sub} lines={1} style={{ marginLeft: 26 }}>
-                      <Txt size={13} w="600">
-                        {b.name}
-                      </Txt>{" "}
-                      {b.activity}
-                    </Txt>
-                  ))}
-                </View>
+                <LiveTurn
+                  who={who === "it" ? "It" : who}
+                  working={!!feed.feed?.status || working}
+                  steps={steps}
+                  writing={feed.feed?.writing ?? null}
+                  status={feed.feed?.status ?? a?.activity ?? null}
+                  background={a?.background ?? []}
+                  load={feed.output}
+                />
               }
               ListFooterComponent={
                 <Txt
@@ -392,7 +388,7 @@ export default function Agent() {
           </ScrollView>
         )}
 
-        {/* A question on its screen takes the message box's place: a tap answers it. */}
+        {/* A question on its screen takes the message box's place, answered like the sheet. */}
         {a?.question ? (
           <QuestionDock
             q={a.question}
@@ -417,45 +413,22 @@ export default function Agent() {
                 colors={[`${k.ink}00`, k.ink]}
                 style={{ position: "absolute", left: 0, right: 0, top: -28, height: 38 }}
               />
-              {/* What waits for it: it can be told to take it now. */}
-              {queued.length ? (
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 12,
-                    borderRadius: 18,
-                    borderWidth: 1,
-                    borderColor: `${k.amber}73`,
-                    backgroundColor: k.plum,
-                    paddingVertical: 10,
-                    paddingLeft: 14,
-                    paddingRight: 10,
-                  }}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Txt size={12.5} w="600" color={k.amber}>
-                      {queued.length === 1
-                        ? "Waiting for it to finish"
-                        : `${queued.length} waiting for it to finish`}
-                    </Txt>
-                    <Txt size={13.5} color={k.sub} lines={2}>
-                      {queued.join("  ·  ")}
-                    </Txt>
-                  </View>
-                  <Pill
-                    label="Send now"
-                    tone="amber"
-                    onPress={() =>
-                      client &&
-                      void act(() => client.agents.sendNow.mutate({ id }), "It takes it now")
-                    }
-                  />
-                </View>
-              ) : null}
+              {/* What waits for it: each message its own row; it can be told to take them now. */}
+              <Queued
+                items={queued}
+                who={who}
+                onSendNow={() =>
+                  client &&
+                  void act(
+                    () => client.agents.sendNow.mutate({ id }),
+                    `${who === "it" ? "It" : who} takes it now`,
+                  )
+                }
+              />
               {working && rich && reply.trim() ? (
-                <Txt size={12} color={k.mute} style={{ marginLeft: 6 }}>
-                  It's working: your message waits its turn. Hold send to have it taken now.
+                <Txt size={13} color={k.sub} style={{ marginLeft: 6, lineHeight: 18 }}>
+                  {who === "it" ? "It's" : `${who} is`} working: this waits until the step is done.
+                  Hold send to have it read now.
                 </Txt>
               ) : null}
               {a && !working && !a.question ? (

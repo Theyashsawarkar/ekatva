@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { backgroundAgents, readScreen } from "../src/services/agentScreen.js";
-import { transcript } from "../src/services/agentTranscript.js";
+import { transcript, writing } from "../src/services/agentTranscript.js";
 
 const screen = (name: string) =>
   readFileSync(new URL(`./screens/${name}`, import.meta.url), "utf8");
@@ -136,5 +136,22 @@ describe("what broke on a real screen", () => {
       { kind: "you", text: "fix it" },
       { kind: "says", text: "The agent's reply without a marker." },
     ]);
+  });
+});
+
+describe("what it's writing", () => {
+  const blocks = [
+    { kind: "you" as const, text: "fix the tests" },
+    { kind: "tool" as const, title: "Bash(pnpm test)", output: "2 failed" },
+    { kind: "says" as const, text: "Two tests fail: the **parser** drops a line" },
+  ];
+  it("is its last words after your message, until the history has them", () => {
+    expect(writing(blocks, [])).toBe("Two tests fail: the **parser** drops a line");
+    // Saved (the history keeps the Markdown the screen drops): nothing to add.
+    expect(writing(blocks, ["Two tests fail: the parser drops a line, at the end."])).toBeNull();
+  });
+  it("is nothing when it hasn't said anything since your message", () => {
+    expect(writing(blocks.slice(0, 2), [])).toBeNull();
+    expect(writing([...blocks, { kind: "you", text: "and?" }], [])).toBeNull();
   });
 });

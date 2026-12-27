@@ -11,6 +11,8 @@ export interface Feed {
   items: AgentItem[];
   queued: string[];
   status: string | null;
+  /** The reply it's writing (from its screen), until its history has it. */
+  writing: string | null;
 }
 
 /** What's drawn: an item, or a run of tool calls folded into one row. */
@@ -20,7 +22,13 @@ export type Row =
 
 /** A push: the same history goes on (older pages kept), else it starts over. */
 export function applyUpdate(feed: Feed | null, u: AgentUpdate): Feed {
-  const rest = { epoch: u.epoch, total: u.total, queued: u.queued, status: u.status };
+  const rest = {
+    epoch: u.epoch,
+    total: u.total,
+    queued: u.queued,
+    status: u.status,
+    writing: u.writing ?? null,
+  };
   const first = feed?.items[0]?.n ?? 0;
   const next = first + (feed?.items.length ?? 0);
   const from = u.items[0]?.n ?? next;
@@ -76,5 +84,16 @@ export function rows(items: AgentItem[]): Row[] {
   }
   // A run is keyed by its last call, which older pages don't change.
   for (const r of out) if (r.kind === "steps") r.key = `s${r.items.at(-1)?.n}`;
+  return out.reverse();
+}
+
+/** The steps it took since your last message (the turn it's on), oldest first. */
+export function turnSteps(items: AgentItem[]): Extract<AgentItem, { kind: "tool" }>[] {
+  const out: Extract<AgentItem, { kind: "tool" }>[] = [];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (!it || it.kind === "you") break;
+    if (it.kind === "tool") out.push(it);
+  }
   return out.reverse();
 }

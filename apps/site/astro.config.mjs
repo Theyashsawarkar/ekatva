@@ -29,6 +29,7 @@ export default defineConfig({
             "features/media",
             "features/phone",
             "features/root",
+            "features/terminal",
             "features/unlock",
             "features/link",
             "features/action-log",

@@ -75,12 +75,17 @@ function Line({ broken }: { broken: boolean }) {
 }
 
 /**
- * Home while the phone isn't linked (2026-11-28, ~/Documents/mockups/ekatva-connecting.html,
+ * The connecting screen (ui/connecting-cover.tsx puts it over every screen) while the phone isn't linked (2026-11-28, ~/Documents/mockups/ekatva-connecting.html,
  * option 1): the phone and the laptop, and the line between them, travelling
  * while it connects, broken when it can't. When it can't: when it last saw the
  * laptop, the next try, Try now, and what the phone keeps on its own (the log).
  */
-export function LinkWait() {
+export function LinkWait({
+  actions = [],
+}: {
+  /** More it offers once it can't reach the laptop (the cover: the tunnel address, pair again). */
+  actions?: { label: string; onPress: () => void }[];
+}) {
   const { session } = useApp();
   const link = useLink();
   const laptop = useLaptop();
@@ -110,7 +115,7 @@ export function LinkWait() {
         alignItems: "center",
         justifyContent: "center",
         paddingHorizontal: 28,
-        paddingBottom: 90,
+        paddingBottom: 24,
       }}
       accessibilityLiveRegion="polite"
     >
@@ -133,6 +138,9 @@ export function LinkWait() {
       {offline ? (
         <View style={{ alignSelf: "stretch", marginTop: 22 }}>
           <Btn label="Try now" kind="solid" onPress={() => session?.link.wake()} />
+          {actions.map((a) => (
+            <Btn key={a.label} label={a.label} onPress={a.onPress} />
+          ))}
           <Btn
             label="Read what's kept on this phone"
             onPress={() => router.push({ pathname: "/history", params: { show: "log" } })}

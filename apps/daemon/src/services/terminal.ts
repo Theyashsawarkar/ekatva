@@ -10,7 +10,13 @@
  * phone starts is born at the phone's size, which tmux then manages as
  * usual when you attach to it at the laptop.
  */
-import type { Done, TerminalScreen, TerminalSession, TerminalTab } from "@ekatva/protocol";
+import type {
+  Done,
+  TerminalLines,
+  TerminalScreen,
+  TerminalSession,
+  TerminalTab,
+} from "@ekatva/protocol";
 import { TRPCError } from "@trpc/server";
 import { home } from "../paths.js";
 import { tmux as defaultTmux, type Tmux } from "./agents.js";
@@ -159,28 +165,75 @@ export class TerminalService {
     };
   }
 
-  /** The screen with its colours (ANSI), where the cursor is, and its size. */
-  async screen(id: string, history: number): Promise<TerminalScreen> {
+  /**
+   * The screen with its colours (ANSI), where the cursor is, and its size,
+   * with `history` lines above it, or (`from`) every line from that one of
+   * the pane's history down: the phone, reading back, pins where its older
+   * lines end so nothing falls between them while new output comes in.
+   */
+  async screen(id: string, history: number, from: number | null = null): Promise<TerminalScreen> {
     await this.window(id);
-    const [text, info] = await Promise.all([
-      this.run(["capture-pane", "-p", "-e", "-t", id, "-S", `-${history}`]),
-      this.run([
-        "display-message",
-        "-p",
-        "-t",
-        id,
-        "#{cursor_x}\t#{cursor_y}\t#{pane_width}\t#{pane_height}\t#{history_size}",
-      ]),
+    // One tmux command: the history's size and the lines from the same moment.
+    const out = await this.run([
+      "display-message",
+      "-p",
+      "-t",
+      id,
+      "#{cursor_x}\t#{cursor_y}\t#{pane_width}\t#{pane_height}\t#{history_size}",
+      ";",
+      "capture-pane",
+      "-p",
+      "-e",
+      "-t",
+      id,
+      "-S",
+      from === null ? `-${history}` : "-",
     ]);
-    const [x, y, cols, rows, hist] = info.trim().split("\t").map(Number);
+    const nl = out.indexOf("\n");
+    const [x, y, cols, rows, hist = 0] = out.slice(0, nl).trim().split("\t").map(Number);
+    let text = out.slice(nl + 1);
+    let above = Math.min(history, hist);
+    if (from !== null) {
+      // "-S -" is the whole history; the lines before `from` are the phone's already.
+      const skip = Math.max(0, hist - MAX_LIVE, Math.min(from, hist));
+      text = dropLines(text, skip);
+      above = hist - skip;
+    }
     return {
       text: text.replace(/\n+$/, ""),
       cursor: { x: x ?? 0, y: y ?? 0 },
       cols: cols ?? 0,
       rows: rows ?? 0,
       /** Lines above the screen in `text` (the cursor's row counts from after them). */
-      above: Math.min(history, hist ?? 0),
+      above,
+      history: hist,
     };
+  }
+
+  /**
+   * Older lines of the pane's history, for reading back: up to `count` lines
+   * before line `before` (0 is the oldest kept), and where they start.
+   */
+  async older(id: string, before: number, count: number): Promise<TerminalLines> {
+    await this.window(id);
+    const info = await this.run(["display-message", "-p", "-t", id, "#{history_size}"]);
+    const hist = Number(info.trim()) || 0;
+    const end = Math.min(before, hist);
+    const first = Math.max(0, end - count);
+    if (end <= first) return { text: "", first, count: 0, history: hist };
+    // tmux counts history lines up from the screen: -1 is the line just above it.
+    const text = await this.run([
+      "capture-pane",
+      "-p",
+      "-e",
+      "-t",
+      id,
+      "-S",
+      `${first - hist}`,
+      "-E",
+      `${end - 1 - hist}`,
+    ]);
+    return { text: text.replace(/\n$/, ""), first, count: end - first, history: hist };
   }
 
   /** Types text (as is) and/or presses keys, in that order. "Prefix" is tmux's own prefix key. */
@@ -230,4 +283,18 @@ export class TerminalService {
     if (!hit) throw new TRPCError({ code: "NOT_FOUND", message: "that terminal tab is closed" });
     return hit[1] ?? "";
   }
+}
+
+/** Most history lines a pinned screen carries; past it, the phone starts its older lines again. */
+const MAX_LIVE = 20_000;
+
+/** The text after its first `n` lines. */
+export function dropLines(text: string, n: number): string {
+  let at = 0;
+  for (let i = 0; i < n; i++) {
+    const nl = text.indexOf("\n", at);
+    if (nl < 0) return "";
+    at = nl + 1;
+  }
+  return text.slice(at);
 }

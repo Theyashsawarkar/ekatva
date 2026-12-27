@@ -78,6 +78,8 @@ export const ShelfItem = z.object({
   /** Who put it there. */
   from: z.string(),
   at: z.number(),
+  /** Its launcher icon as a data URL, when the laptop could read one (needs the Android SDK's aapt2). */
+  icon: z.string().nullish(),
 });
 export type ShelfItem = z.infer<typeof ShelfItem>;
 

@@ -27,6 +27,13 @@ export interface Screen {
   state: "working" | "waiting" | "idle";
   question: {
     text: string;
+    /**
+     * What it's about, from above the question: "Bash command / pnpm test /
+     * Run the test suite" (lines joined by \n; "" when there's none). A
+     * permission prompt's question alone ("Do you want to proceed?") says
+     * nothing about what you'd allow.
+     */
+    context: string;
     options: { key: string; label: string }[];
     hash: string;
     /** An unnumbered menu: the option the cursor is on (0-based); answered with arrows. */
@@ -103,11 +110,44 @@ function unnumbered(tail: string[]): Screen["question"] {
   const text = (blocks.find((b) => b.includes("?")) ?? blocks.at(-1) ?? "Choose an option")
     .replace(/\s+/g, " ")
     .slice(0, 300);
-  return { text, options, hash: questionHash(text, options), cursor: c - first };
+  return { text, context: "", options, hash: questionHash(text, options), cursor: c - first };
 }
 
-export function questionHash(text: string, options: { key: string; label: string }[]): string {
-  return toB64u(blake2b(utf8.encode(JSON.stringify([text, options])), { dkLen: 9 }));
+/** The top of a prompt's box, or an agent's own line (its message, a tool's result). */
+const PANEL_TOP = /^\s*╭/;
+const NOT_PANEL = /^\s*[●⏺⎿✻✽✶✳✢]/;
+
+/**
+ * The lines above a question, up to its box's top or the rule over its
+ * panel (at most 12), blank lines at either end left out.
+ */
+function contextAbove(tail: string[], from: number): string {
+  const out: string[] = [];
+  for (let i = from; i >= 0 && out.length < 12; i--) {
+    const raw = tail[i] ?? "";
+    if (RULE.test(raw) || PANEL_TOP.test(raw) || NOT_PANEL.test(raw)) break;
+    out.unshift(clean(raw));
+  }
+  while (out.length && !out[0]) out.shift();
+  while (out.length && !out.at(-1)) out.pop();
+  return out
+    .filter((l, i) => l || out[i - 1])
+    .join("\n")
+    .slice(0, 600);
+}
+
+/**
+ * Identifies the question: its words, what it's about and its options, so
+ * an answer to "proceed?" for one command can't land on the same words for
+ * another. A question without context hashes as before.
+ */
+export function questionHash(
+  text: string,
+  options: { key: string; label: string }[],
+  context = "",
+): string {
+  const what = context ? [text, options, context] : [text, options];
+  return toB64u(blake2b(utf8.encode(JSON.stringify(what)), { dkLen: 9 }));
 }
 
 /** "✶ Transfiguring… (16s · ↓ 1.1k tokens)": Claude Code's line while it works. */
@@ -174,9 +214,11 @@ export function readScreen(capture: string): Screen {
     if (menu) {
       const first = opts[0]?.at ?? 0;
       const text: string[] = [];
-      for (let i = first - 1; i >= 0 && text.length < 4; i--) {
-        if (RULE.test(tail[i] ?? "")) break;
-        const c = clean(tail[i] ?? "");
+      let above = first - 1;
+      for (; above >= 0 && text.length < 4; above--) {
+        const raw = tail[above] ?? "";
+        if (RULE.test(raw) || PANEL_TOP.test(raw) || NOT_PANEL.test(raw)) break;
+        const c = clean(raw);
         if (!c) {
           if (text.length) break;
           continue;
@@ -185,7 +227,8 @@ export function readScreen(capture: string): Screen {
       }
       const options = opts.map(({ key, label }) => ({ key, label: label.replace(/\s+/g, " ") }));
       const qtext = text.join(" ").replace(/\s+/g, " ").trim() || "Choose an option";
-      question = { text: qtext, options, hash: questionHash(qtext, options) };
+      const context = text.length ? contextAbove(tail, above) : "";
+      question = { text: qtext, context, options, hash: questionHash(qtext, options, context) };
     }
   }
 

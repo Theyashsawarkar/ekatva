@@ -180,3 +180,60 @@ export async function readApk(path: string): Promise<ApkManifest & { label: stri
     m.package;
   return { ...m, label };
 }
+
+const run = (bin: string, args: string[]) =>
+  new Promise<string | null>((resolve) => {
+    execFile(bin, args, { timeout: 15_000, maxBuffer: 32 * 1024 * 1024 }, (err, out) =>
+      resolve(err ? null : String(out)),
+    );
+  });
+
+/**
+ * Picks the app's launcher icon out of `aapt2 dump badging` and
+ * `dump resources`: the largest ready-drawn picture of the icon resource (an
+ * adaptive icon's XML has none; its mipmap keeps a drawn one per density for
+ * older Androids), else the largest picture named in badging.
+ */
+export function iconFile(badging: string, resources: string): string | null {
+  const icon = /application: [^\n]*icon='([^']+)'/.exec(badging)?.[1];
+  const pic = (f: string) => /\.(png|webp)$/i.test(f);
+  if (icon && pic(icon)) return icon;
+  if (icon) {
+    // The resource whose files include the icon: its drawn densities, largest last.
+    const blocks = resources.split(/\n(?=\s*resource 0x)/);
+    const block = blocks.find((b) => b.includes(`(file) ${icon}`));
+    const order = ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"];
+    let best: { f: string; d: number } | null = null;
+    for (const m of block?.matchAll(/\((\w+)(?:-v\d+)?\) \(file\) (\S+)/g) ?? []) {
+      const d = order.indexOf(m[1] ?? "");
+      const f = m[2] ?? "";
+      if (d >= 0 && pic(f) && (!best || d > best.d)) best = { f, d };
+    }
+    if (best) return best.f;
+  }
+  let best: { f: string; d: number } | null = null;
+  for (const m of badging.matchAll(/application-icon-(\d+):'([^']+)'/g)) {
+    const d = Number(m[1]);
+    const f = m[2] ?? "";
+    if (d < 65534 && pic(f) && (!best || d > best.d)) best = { f, d };
+  }
+  return best?.f ?? null;
+}
+
+/** The app's icon as a data URL (PNG or WebP), or null (no SDK, or none drawn). */
+export async function apkIcon(path: string): Promise<string | null> {
+  const bin = aapt2();
+  if (!bin) return null;
+  const [badging, resources] = await Promise.all([
+    run(bin, ["dump", "badging", path]),
+    run(bin, ["dump", "resources", path]),
+  ]);
+  if (!badging) return null;
+  const file = iconFile(badging, resources ?? "");
+  if (!file) return null;
+  const bytes = await zipEntry(path, file).catch(() => null);
+  if (!bytes?.length) return null;
+  // By its bytes, not its name (shrunk builds keep PNGs in .webp files).
+  const type = bytes.subarray(0, 4).toString("latin1") === "RIFF" ? "image/webp" : "image/png";
+  return `data:${type};base64,${bytes.toString("base64")}`;
+}

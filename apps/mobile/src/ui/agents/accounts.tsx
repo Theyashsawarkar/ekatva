@@ -163,7 +163,7 @@ export function UsageTile({
   const next = s.accounts.find((x) => x.next && !x.active) ?? null;
   const to = next ?? bestOther(s);
   const color = out ? k.rose : near ? k.amber : null;
-  const others = s.accounts.filter((x) => !x.active && x !== next);
+  const lineup = order(s, next);
   const say = out
     ? `Hit its ${out} limit · ${resets((out === "5-hour" ? a.fiveHour : a.week)?.resetsAt ?? null, now)}`
     : near && s.auto && to
@@ -191,7 +191,10 @@ export function UsageTile({
           </Txt>
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Txt w="600" size={15} lines={1}>
+          <Txt size={11.5} w="700" color={k.sage} style={{ letterSpacing: 0.6 }}>
+            IN USE
+          </Txt>
+          <Txt w="700" size={16.5} lines={1}>
             {a.name}
           </Txt>
           <Txt size={12} color={color ?? k.sub} lines={1}>
@@ -249,38 +252,17 @@ export function UsageTile({
           label={`week · ${resets(a.week?.resetsAt ?? null, now)}`}
         />
       </View>
-      {next || others.length ? (
-        <View style={u.foot}>
-          {next ? (
-            <View
-              style={u.next}
-              accessible
-              accessibilityLabel={`${s.auto ? "Auto-switch goes" : "Next up"}: ${next.name}${next.nextAt ? `, from ${resets(next.nextAt, now)}` : ""}`}
-            >
-              <Txt size={11.5} w="600" color={s.auto ? k.sage : k.sub}>
-                → Next
-              </Txt>
-              <Txt size={12} w="600" lines={1}>
-                {next.name}
-              </Txt>
-              <Txt size={11.5} color={k.sub}>
-                {next.nextAt
-                  ? `from ${resets(next.nextAt, now)}`
-                  : `${Math.max(next.fiveHour?.pct ?? 0, next.week?.pct ?? 0)}%`}
-              </Txt>
-            </View>
-          ) : null}
-          <Txt size={12} color={k.mute} lines={1} style={{ flex: 1 }}>
-            {others
-              .map((x) =>
-                x.paused
-                  ? `${x.name} paused`
-                  : outOf(x)
-                    ? `${x.name} at its limit`
-                    : `${x.name} ${x.fiveHour?.pct ?? 0}%`,
-              )
-              .join("  ·  ")}
-          </Txt>
+      {lineup.length ? (
+        <View style={u.lineup} accessibilityLabel="The order accounts are used in">
+          {lineup.map((x, i) => (
+            <LineupRow
+              key={x.name}
+              a={x}
+              place={i === 0 ? "Next" : "Then"}
+              auto={!!s.auto}
+              now={now}
+            />
+          ))}
         </View>
       ) : null}
     </Pressable>
@@ -317,16 +299,21 @@ const u = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 4,
   },
-  foot: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 },
-  next: {
+  lineup: { marginTop: 12, gap: 6 },
+  row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    borderWidth: 1,
-    borderColor: k.line,
+    gap: 10,
+    borderRadius: 16,
+    backgroundColor: k.plum,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+  },
+  place: {
+    width: 46,
     borderRadius: 99,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 3,
+    alignItems: "center",
   },
   switch: {
     borderWidth: 1,
@@ -336,6 +323,98 @@ const u = StyleSheet.create({
     paddingVertical: 7,
   },
 });
+
+/**
+ * The accounts after the one in use, in the order they'd be used
+ * (2026-12-14): vesha's pick first, then the ones with room (most room
+ * first), then those at a limit (soonest reset first), paused ones last.
+ */
+export function order(s: Accounts, next: Account | null): Account[] {
+  const rest = s.accounts.filter((x) => !x.active && x !== next);
+  const rank = (x: Account) => (x.paused ? 2 : outOf(x) ? 1 : 0);
+  const soon = (x: Account) =>
+    Math.min(
+      full(x.fiveHour) ? (x.fiveHour?.resetsAt ?? Infinity) : Infinity,
+      full(x.week) ? (x.week?.resetsAt ?? Infinity) : Infinity,
+    );
+  rest.sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      (rank(a) === 1 ? soon(a) - soon(b) : room(a) - room(b)) ||
+      a.name.localeCompare(b.name),
+  );
+  return next ? [next, ...rest] : rest;
+}
+
+/** One account in the lineup: its place, its name, how much room it has (or why it's out). */
+function LineupRow({
+  a,
+  place,
+  auto,
+  now,
+}: {
+  a: Account;
+  place: "Next" | "Then";
+  auto: boolean;
+  now: number;
+}) {
+  const out = outOf(a);
+  const five = a.fiveHour?.pct ?? 0;
+  const week = a.week?.pct ?? 0;
+  const state = a.paused
+    ? "Paused: not switched to"
+    : out
+      ? `At its ${out} limit · back ${resets((out === "5-hour" ? a.fiveHour : a.week)?.resetsAt ?? null, now)}`
+      : a.nextAt
+        ? `From ${resets(a.nextAt, now)}`
+        : null;
+  const first = place === "Next";
+  return (
+    <View
+      style={u.row}
+      accessible
+      accessibilityLabel={`${place}: ${a.name}. ${state ?? `${five}% of 5 hours, ${week}% of the week`}`}
+    >
+      <View
+        style={[
+          u.place,
+          first
+            ? { backgroundColor: auto ? `${k.sage}2e` : k.lift }
+            : { borderWidth: 1, borderColor: k.line },
+        ]}
+      >
+        <Txt size={11.5} w="700" color={first ? (auto ? k.sage : k.text) : k.sub}>
+          {place}
+        </Txt>
+      </View>
+      <Txt
+        size={15}
+        w="600"
+        lines={1}
+        color={a.paused || out ? k.sub : k.text}
+        style={{ flex: 1, minWidth: 0 }}
+      >
+        {a.name}
+      </Txt>
+      {state ? (
+        <Txt size={13} color={out ? k.rose : k.sub} lines={1} style={{ flexShrink: 1 }}>
+          {state}
+        </Txt>
+      ) : (
+        <Txt size={13} color={k.sub} style={{ fontVariant: ["tabular-nums"] }}>
+          <Txt size={13} w="600" color={tone(five)}>
+            {five}%
+          </Txt>{" "}
+          5h ·{" "}
+          <Txt size={13} w="600" color={tone(week)}>
+            {week}%
+          </Txt>{" "}
+          wk
+        </Txt>
+      )}
+    </View>
+  );
+}
 
 export function Initial({ name }: { name: string }) {
   return (

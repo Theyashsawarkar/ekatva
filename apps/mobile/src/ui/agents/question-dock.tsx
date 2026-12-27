@@ -1,15 +1,17 @@
 /**
  * A question on the agent's screen (a permission, "trust this folder?"),
- * docked at the bottom where the message box was (2026-11-30): typing isn't
- * what it needs, a tap is. It rises in; the answer you'd most likely want is
- * the filled button. Claude's folder-trust question is said plainly, Yes first.
+ * docked at the bottom where the message box was (2026-11-30). Drawn like the
+ * question sheet (2026-12-14): what it's about, the question, the options as
+ * rows; a tap picks, the button (which says the answer) sends, so a stray
+ * tap never answers. Claude's folder-trust question is said plainly, Yes first.
  */
 import type { Question } from "@ekatva/protocol";
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef } from "react";
-import { Animated, Pressable, StyleSheet, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Animated, ScrollView, StyleSheet, View } from "react-native";
 import { Txt } from "../lac";
 import { k } from "../theme";
+import { AnswerButton, OptionRow, QuestionContext } from "./question-parts";
 
 /** Claude's "do you trust the files in this folder?": its Yes and its No. */
 export function trustOf(q: Question): { yes: string; no: string } | null {
@@ -29,11 +31,16 @@ export function QuestionDock({
   who: string;
   project: string;
   bottom: number;
-  onAnswer: (key: string, label: string) => void;
+  /** Sends `key` for the question whose hash is `hash` (the one you saw). */
+  onAnswer: (key: string, label: string, hash: string) => Promise<unknown> | undefined;
 }) {
   const rise = useRef(new Animated.Value(0)).current;
+  const [pick, setPick] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: rises again for each new question
   useEffect(() => {
+    setPick(null);
+    setBusy(false);
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => undefined);
     rise.setValue(0);
     Animated.spring(rise, {
@@ -44,13 +51,24 @@ export function QuestionDock({
     }).start();
   }, [q.hash]);
   const trust = trustOf(q);
-  // Trust: Yes first and filled. Anything else: as the agent lists them, the first filled.
+  // Trust: Yes first. Anything else: as the agent lists them.
   const options = trust
     ? [
-        { key: trust.yes, label: "Yes, I trust this folder" },
-        { key: trust.no, label: "No, exit" },
+        {
+          key: trust.yes,
+          label: "Yes, I trust this folder",
+          description: `${who} will read, edit and run files in ${project}`,
+        },
+        { key: trust.no, label: "No, exit", description: "" },
       ]
-    : q.options;
+    : q.options.map((o) => ({ ...o, description: "" }));
+  const chosen = pick === null ? null : options[pick];
+  const send = () => {
+    if (!chosen) return;
+    setBusy(true);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
+    void Promise.resolve(onAnswer(chosen.key, chosen.label, q.hash)).finally(() => setBusy(false));
+  };
   return (
     <Animated.View
       accessibilityLiveRegion="polite"
@@ -71,35 +89,36 @@ export function QuestionDock({
           {who} asks you
         </Txt>
       </View>
-      <Txt w="600" size={17} style={{ lineHeight: 24, marginTop: 8 }}>
-        {trust ? "Trust this folder?" : q.text}
-      </Txt>
-      {trust ? (
-        <Txt size={13.5} color={k.sub} style={{ lineHeight: 19, marginTop: 4 }}>
-          {who} will read, edit and run files in {project}.
+      <ScrollView
+        style={{ maxHeight: 420, marginTop: 10 }}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        <QuestionContext context={q.context} lines={8} />
+        <Txt w="600" size={17} style={{ lineHeight: 24 }}>
+          {trust ? "Trust this folder?" : q.text}
         </Txt>
-      ) : null}
-      <View style={{ gap: 8, marginTop: 12 }}>
         {options.map((o, i) => (
-          <Pressable
+          <OptionRow
             key={o.key}
-            onPress={() => onAnswer(o.key, o.label)}
-            accessibilityRole="button"
-            accessibilityLabel={`Answer ${o.label}`}
-            style={({ pressed }) => [
-              s.btn,
-              i === 0
-                ? { backgroundColor: k.text, borderColor: "transparent" }
-                : { backgroundColor: pressed ? k.lift : "transparent" },
-              { opacity: pressed ? 0.85 : 1 },
-            ]}
-          >
-            <View style={[s.mark, i === 0 ? { borderColor: k.ink } : null]} />
-            <Txt size={15} w="600" color={i === 0 ? k.ink : k.text} lines={2} style={{ flex: 1 }}>
-              {o.label}
-            </Txt>
-          </Pressable>
+            label={o.label}
+            description={o.description}
+            on={pick === i}
+            disabled={busy}
+            onPress={() => {
+              void Haptics.selectionAsync().catch(() => undefined);
+              setPick(i);
+            }}
+          />
         ))}
+      </ScrollView>
+      <View style={{ flexDirection: "row", marginTop: 12 }}>
+        <AnswerButton
+          label={chosen ? `Answer: ${chosen.label}` : "Pick an answer"}
+          busy={busy}
+          disabled={!chosen}
+          onPress={send}
+        />
       </View>
     </Animated.View>
   );
@@ -119,16 +138,4 @@ const s = StyleSheet.create({
   },
   head: { flexDirection: "row", alignItems: "center", gap: 8 },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: k.amber },
-  // Left-aligned, a round mark first, like the question sheet's options (2026-12-03).
-  btn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    borderWidth: 1,
-    borderColor: k.line2,
-    borderRadius: 18,
-    paddingVertical: 13,
-    paddingHorizontal: 16,
-  },
-  mark: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: k.line2 },
 });

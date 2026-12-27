@@ -363,11 +363,19 @@ const shareHost: ShareHost = {
 const open: Opener = (url, timeoutMs) =>
   new Promise((resolve, reject) => {
     const ws = new WebSocket(url);
+    let late = false;
     const timer = setTimeout(() => {
+      // RN's close() does nothing before the socket opens: remember to end it
+      // when it does, or it stays open, unused, holding a place (LinkSockets.kt).
+      late = true;
       ws.close();
       reject(new Error("the laptop didn't answer"));
     }, timeoutMs);
     ws.addEventListener("open", () => {
+      if (late) {
+        ws.close(1000, "gave up waiting");
+        return;
+      }
       clearTimeout(timer);
       resolve(webSocketTransport(ws as never));
     });

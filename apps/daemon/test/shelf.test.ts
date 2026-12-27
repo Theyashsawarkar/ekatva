@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { iconFile } from "../src/services/apk.js";
 import { Shelf } from "../src/services/shelf.js";
 
 const FIXTURE = join(import.meta.dirname, "fixtures/installtest.apk");
@@ -54,5 +55,27 @@ describe("the app shelf", () => {
     await expect(shelf.add(join(dir, "nothing.apk"), "x")).rejects.toThrow(/no file/);
     await fs.writeFile(join(dir, "notes.apk"), "not a zip");
     await expect(shelf.add(join(dir, "notes.apk"), "x")).rejects.toThrow(/isn't an app/);
+  });
+});
+
+describe("an APK's icon", () => {
+  it("takes the largest drawn picture of an adaptive icon's resource", () => {
+    const badging =
+      "application: label='demo' icon='res/BW.xml'\napplication-icon-640:'res/BW.xml'\n";
+    const resources = [
+      "    resource 0x7f0f0000 mipmap/ic_launcher",
+      "      (mdpi) (file) res/d2.webp",
+      "      (xxxhdpi) (file) res/sK.webp",
+      "      (xhdpi) (file) res/qs.webp",
+      "      (anydpi) (file) res/BW.xml type=XML",
+      "    resource 0x7f0f0001 mipmap/ic_launcher_foreground",
+      "      (xxxhdpi) (file) res/5c.webp",
+    ].join("\n");
+    expect(iconFile(badging, resources)).toBe("res/sK.webp");
+  });
+
+  it("takes a plain picture icon as it is, and nothing when there's none drawn", () => {
+    expect(iconFile("application: label='a' icon='res/i.png'\n", "")).toBe("res/i.png");
+    expect(iconFile("application: label='a' icon='res/BW.xml'\n", "")).toBeNull();
   });
 });

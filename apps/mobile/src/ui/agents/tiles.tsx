@@ -6,14 +6,21 @@
  */
 import type { AgentSession } from "@ekatva/protocol";
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import { Animated, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { h } from "../home/parts";
 import { Icon } from "../icon";
 import { Txt } from "../lac";
 import { font, k } from "../theme";
-import { ago, base, nameOf } from "./parts";
+import { ago, base, nameOf, useNow } from "./parts";
+import { QuestionContext } from "./question-parts";
+
+/** "3 min": its own clock, so the page isn't drawn again every second for it. */
+function Ago({ since }: { since: number }) {
+  useNow(15_000);
+  return <>{ago(since)}</>;
+}
 
 const GLYPH: Record<AgentSession["agent"], string> = {
   claude: "C",
@@ -43,17 +50,27 @@ function Dot({ color, live }: { color: string; live: boolean }) {
   return <Animated.View style={[t.dot, { backgroundColor: color, opacity: o }]} />;
 }
 
-/** One session as a square tile. */
-export function SessionTile({
+/**
+ * One session as a square tile: drawn again only when what it shows changes
+ * (the list is asked for every 2 s, and each answer is a new object).
+ */
+export const SessionTile = memo(SessionTileView, (x, y) => {
+  return (
+    x.fresh === y.fresh && x.onOpen === y.onOpen && JSON.stringify(x.a) === JSON.stringify(y.a)
+  );
+});
+
+function SessionTileView({
   a,
   fresh,
-  onPress,
+  onOpen,
 }: {
   a: AgentSession;
   /** Finished and not looked at yet. */
   fresh: boolean;
-  onPress: () => void;
+  onOpen: (a: AgentSession) => void;
 }) {
+  const onPress = () => onOpen(a);
   const working = a.state === "working";
   const idle = a.state === "idle";
   const line = working
@@ -99,30 +116,27 @@ export function SessionTile({
           {line}
         </Txt>
         <Txt style={t.mono} color={k.mute}>
-          {base(a.project)} · {ago(a.since)}
+          {base(a.project)} · <Ago since={a.since} />
         </Txt>
       </View>
     </Pressable>
   );
 }
 
-/** A session asking something on its screen: a wide amber tile, its first answers as buttons. */
-export function QuestionTile({
-  a,
-  onOpen,
-  onAnswer,
-}: {
-  a: AgentSession;
-  onOpen: () => void;
-  onAnswer: (key: string, label: string) => void;
-}) {
+/**
+ * A session asking something on its screen: a wide amber tile with what it's
+ * about and the question. It doesn't answer with one tap (2026-12-14): the
+ * question sheet over this page, or the session's own page, answers it the
+ * same way everywhere, after you've seen what you'd allow.
+ */
+export function QuestionTile({ a, onOpen }: { a: AgentSession; onOpen: () => void }) {
   const q = a.question;
   if (!q) return null;
   return (
     <Pressable
       onPress={onOpen}
       accessibilityRole="button"
-      accessibilityLabel={`${nameOf(a)} asks you: ${q.text}. Open the session`}
+      accessibilityLabel={`${nameOf(a)} asks you: ${q.text}. Open the session to answer`}
       style={({ pressed }) => [
         h.tile,
         t.ask,
@@ -136,33 +150,23 @@ export function QuestionTile({
             Asks you
           </Txt>
         </View>
-        <Txt style={t.mono} color={k.sub}>
+        <Txt style={[t.mono, { marginTop: 0 }]} color={k.sub}>
           {nameOf(a)}
         </Txt>
       </View>
-      <Txt w="600" size={16.5} style={{ marginTop: 12, lineHeight: 23 }}>
+      <View style={{ marginTop: 12 }}>
+        <QuestionContext context={q.context} lines={3} />
+      </View>
+      <Txt w="600" size={16.5} style={{ lineHeight: 23 }}>
         {q.text}
       </Txt>
-      <View style={{ gap: 8, marginTop: 12 }}>
-        {q.options.slice(0, 3).map((o, i) => (
-          <Pressable
-            key={o.key}
-            onPress={() => onAnswer(o.key, o.label)}
-            accessibilityRole="button"
-            accessibilityLabel={`Answer ${o.label}`}
-            style={({ pressed }) => [
-              t.ans,
-              i === 0
-                ? { backgroundColor: k.amber, borderColor: "transparent" }
-                : { backgroundColor: pressed ? k.lift : "transparent" },
-              { opacity: pressed ? 0.85 : 1 },
-            ]}
-          >
-            <Txt w="600" size={14} color={i === 0 ? k.ink : k.text} lines={1} style={{ flex: 1 }}>
-              {o.label}
-            </Txt>
-          </Pressable>
-        ))}
+      <View style={t.answerRow}>
+        <Txt size={13} color={k.sub} style={{ flex: 1 }} lines={1}>
+          {q.options.length} answers · {base(a.project)}
+        </Txt>
+        <Txt size={13.5} w="600" color={k.ink} style={t.answerPill}>
+          Answer
+        </Txt>
       </View>
     </Pressable>
   );
@@ -226,7 +230,8 @@ export function NewSessionButton({ onPress, hidden }: { onPress: () => void; hid
 }
 
 const t = StyleSheet.create({
-  square: { flex: 1, aspectRatio: 1, padding: 14, justifyContent: "space-between" },
+  // Two to a row (the grid wraps; 10 between them).
+  square: { width: "48.5%", aspectRatio: 1, padding: 14, justifyContent: "space-between" },
   ask: { padding: 14, marginBottom: 10, borderColor: `${k.amber}8c` },
   ib: {
     width: 40,
@@ -249,15 +254,13 @@ const t = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 3,
   },
-  // Full width, text from the left (2026-12-03: answers are never centred).
-  ans: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: k.line2,
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
+  answerRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 12 },
+  answerPill: {
+    backgroundColor: k.text,
+    borderRadius: 99,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    overflow: "hidden",
   },
   fabWrap: { position: "absolute", right: 20 },
   fab: {

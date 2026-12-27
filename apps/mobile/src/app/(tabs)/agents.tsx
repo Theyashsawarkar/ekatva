@@ -9,7 +9,7 @@
 
 import type { AgentSession } from "@ekatva/protocol";
 import { router } from "expo-router";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { View } from "react-native";
 import { UsageTile } from "../../ui/agents/accounts";
 import { useNow } from "../../ui/agents/parts";
@@ -22,8 +22,6 @@ import { useUnseen } from "../../ui/seen";
 import { useApp, useLink, usePoll } from "../../ui/state";
 import { k } from "../../ui/theme";
 
-const short = (s: string) => (s.length > 18 ? `${s.slice(0, 16)}…` : s);
-
 export default function Agents() {
   const { session } = useApp();
   const link = useLink();
@@ -31,7 +29,6 @@ export default function Agents() {
   const { data, error } = usePoll(() => client?.agents.list.query() ?? null, [client], 2000, {
     key: "agents.list",
   });
-  const now = useNow();
   // Claude accounts (vesha): quietly nothing when not granted or not installed.
   const accounts = usePoll(
     () => client?.accounts.get.query({ fresh: false }).catch(() => null) ?? null,
@@ -62,15 +59,8 @@ export default function Agents() {
     .filter((a) => !a.question && a.state === "done")
     .sort((x, y) => Number(unseen(y)) - Number(unseen(x)) || y.since - x.since);
   const idle = list.filter((a) => !a.question && a.state === "idle");
-  const open = (a: AgentSession) => router.push(agentRoute(a.id));
-
-  const answer = (a: AgentSession, key: string, label: string) => {
-    if (!client || !a.question) return;
-    client.agents.answer.mutate({ id: a.id, option: key, questionHash: a.question.hash }).then(
-      () => toast(`Answered: ${short(label)}`),
-      (e: unknown) => toast(errorText(e)),
-    );
-  };
+  // One function for every tile, so a tile that didn't change isn't drawn again.
+  const open = useCallback((a: AgentSession) => router.push(agentRoute(a.id)), []);
 
   // The + tucks away while you scroll down, and comes back when you scroll up.
   const [tucked, setTucked] = useState(false);
@@ -84,8 +74,6 @@ export default function Agents() {
   };
 
   const sessions = [...working, ...done, ...idle];
-  const pairs: AgentSession[][] = [];
-  for (let i = 0; i < sessions.length; i += 2) pairs.push(sessions.slice(i, i + 2));
 
   return (
     <Page
@@ -118,29 +106,24 @@ export default function Agents() {
       ) : null}
 
       {asks.map((a) => (
-        <QuestionTile
-          key={a.id}
-          a={a}
-          onOpen={() => open(a)}
-          onAnswer={(key, label) => answer(a, key, label)}
-        />
+        <QuestionTile key={a.id} a={a} onOpen={() => open(a)} />
       ))}
 
-      {accounts.data ? (
-        <UsageTile s={accounts.data} now={now} onUse={switchTo} busy={switching} />
-      ) : null}
+      {accounts.data ? <Usage s={accounts.data} onUse={switchTo} busy={switching} /> : null}
 
-      {pairs.length ? (
+      {sessions.length ? (
         <>
           {asks.length || accounts.data ? <H2 style={{ marginTop: 6 }}>Sessions</H2> : null}
-          <View style={{ gap: 10 }}>
-            {pairs.map((p) => (
-              <View key={p.map((a) => a.id).join("+")} style={{ flexDirection: "row", gap: 10 }}>
-                {p.map((a) => (
-                  <SessionTile key={a.id} a={a} fresh={unseen(a)} onPress={() => open(a)} />
-                ))}
-                {p.length === 1 ? <View style={{ flex: 1 }} /> : null}
-              </View>
+          <View
+            style={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              justifyContent: "space-between",
+              rowGap: 10,
+            }}
+          >
+            {sessions.map((a) => (
+              <SessionTile key={a.id} a={a} fresh={unseen(a)} onOpen={open} />
             ))}
           </View>
         </>
@@ -155,6 +138,12 @@ export default function Agents() {
       ) : null}
     </Page>
   );
+}
+
+/** The Claude account's limits, with a clock of its own: resets are told in minutes. */
+function Usage(p: Omit<Parameters<typeof UsageTile>[0], "now">) {
+  const now = useNow(30_000);
+  return <UsageTile {...p} now={now} />;
 }
 
 function Quiet({

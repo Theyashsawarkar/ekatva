@@ -2,11 +2,18 @@
  * The terminal's screen: what tmux shows in the window, in its colours, with
  * the cursor as a brass block. The window keeps the laptop's width: the text
  * shrinks to fit it (down to a readable size), then scrolls sideways.
+ *
+ * Scrolling up reads the window's whole history back (2026-12-14): the screen
+ * comes with a few hundred lines above it, and reaching the top asks for the
+ * page before them, all the way to the first line tmux kept. Lines are a
+ * virtual list keyed by their place in that history, so a page arriving
+ * above, or new output below, leaves the line you're reading where it is.
  */
 import type { TerminalScreen } from "@ekatva/protocol";
-import { memo, type ReactNode, useMemo, useRef, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { FlatList, ScrollView, Text, View } from "react-native";
 import { BG, FG, parseAnsi, type Run, type Style } from "../ansi";
+import { Txt } from "../lac";
 import { font, k } from "../theme";
 
 /** The design's size; smaller only to fit a wide window, never under MIN. */
@@ -15,6 +22,15 @@ const MIN = 7.5;
 /** JetBrains Mono's advance, in em. */
 const ADVANCE = 0.6;
 const PAD = 12;
+
+/** Older lines read back: `lines` from line `first` of the history, the screen pinned at `from`. */
+export interface ReadBack {
+  tab: string;
+  from: number;
+  first: number;
+  lines: Run[][];
+  busy: boolean;
+}
 
 function textStyle(s: Style) {
   const fg = s.inverse ? (s.bg ?? BG) : (s.fg ?? FG);
@@ -31,39 +47,118 @@ function textStyle(s: Style) {
 
 const cursorStyle = { backgroundColor: k.brass, color: BG };
 
-export function Pane({ screen, denied }: { screen: TerminalScreen | null; denied?: ReactNode }) {
-  const [width, setWidth] = useState(0);
-  const scroller = useRef<{ scrollToEnd(o?: { animated?: boolean }): void } | null>(null);
-  const atBottom = useRef(true);
+type Row = { key: number; runs: (Run & { i: number })[] };
+const numbered = (runs: Run[]) => runs.map((r, i) => ({ ...r, i }));
 
-  // Rows and runs are positions on the screen: numbered once, here.
-  const lines = useMemo(
-    () =>
-      parseAnsi(screen?.text ?? "").map((runs, n) => ({
-        n,
-        runs: runs.map((r, i) => ({ ...r, i })),
-      })),
-    [screen?.text],
+export function Pane({
+  screen,
+  older = null,
+  onTop,
+  onBottom,
+  denied,
+}: {
+  screen: TerminalScreen | null;
+  /** Lines read back above the screen's own. */
+  older?: ReadBack | null;
+  /** Scrolled near the top of what's here (read the page before it). */
+  onTop?: () => void;
+  /** Back at the bottom (the lines read back can go). */
+  onBottom?: () => void;
+  denied?: ReactNode;
+}) {
+  const [width, setWidth] = useState(0);
+  const list = useRef<FlatList<Row> | null>(null);
+  const atBottom = useRef(true);
+  const dragged = useRef(false);
+
+  // Where the screen's first line sits in the window's history (a laptop from
+  // before 2026-12-14 doesn't say: its lines are numbered from 0).
+  const live = screen?.history !== undefined ? screen.history - screen.above : 0;
+  const own = useMemo(
+    () => parseAnsi(screen?.text ?? "").map((runs, n) => ({ key: live + n, runs: numbered(runs) })),
+    [screen?.text, live],
   );
+  // The pages read back join the screen only where they meet it.
+  const joined = !!older && older.from === live && older.lines.length > 0;
+  const before = useMemo(
+    () =>
+      joined && older
+        ? older.lines.map((runs, n) => ({ key: older.first + n, runs: numbered(runs) }))
+        : [],
+    [joined, older],
+  );
+  const rows = useMemo(() => (before.length ? [...before, ...own] : own), [before, own]);
+
   const cols = screen?.cols ?? 0;
   const fit = cols && width ? (width - PAD * 2) / (cols * ADVANCE) : SIZE;
   const size = Math.max(MIN, Math.min(SIZE, Math.floor(fit * 10) / 10));
   const lineH = Math.round(size * 1.55 * 10) / 10;
   const wide = cols * size * ADVANCE + PAD * 2 > width + 1;
-  const cursorRow = screen ? screen.above + screen.cursor.y : -1;
+  const cursorKey = screen ? live + screen.above + screen.cursor.y : -1;
+  const cursorX = screen?.cursor.x ?? -1;
+  const first = joined && older ? older.first : live;
+  const top =
+    !screen?.history || first <= 0
+      ? screen?.history
+        ? "The start of this window's history"
+        : null
+      : older?.busy
+        ? "Reading back…"
+        : null;
 
-  const body = (
-    <View style={{ padding: PAD, width: wide ? cols * size * ADVANCE + PAD * 2 : undefined }}>
-      {lines.map(({ n, runs }) => (
-        <Line
-          key={n}
-          runs={runs}
-          size={size}
-          lineH={lineH}
-          cursor={n === cursorRow && screen ? screen.cursor.x : -1}
-        />
-      ))}
-    </View>
+  const renderItem = useCallback(
+    ({ item }: { item: Row }) => (
+      <Line
+        runs={item.runs}
+        size={size}
+        lineH={lineH}
+        cursor={item.key === cursorKey ? cursorX : -1}
+      />
+    ),
+    [size, lineH, cursorKey, cursorX],
+  );
+  const header = top ? (
+    <Txt size={11.5} color={k.mute} style={{ height: lineH * 2, paddingTop: 2 }}>
+      {top}
+    </Txt>
+  ) : null;
+  const headerH = top ? lineH * 2 : 0;
+
+  const lines = (
+    <FlatList
+      ref={list}
+      data={rows}
+      keyExtractor={(r) => String(r.key)}
+      renderItem={renderItem}
+      extraData={renderItem}
+      getItemLayout={(_, index) => ({
+        length: lineH,
+        offset: PAD + headerH + lineH * index,
+        index,
+      })}
+      ListHeaderComponent={header ?? undefined}
+      contentContainerStyle={{ padding: PAD }}
+      style={wide ? { width: cols * size * ADVANCE + PAD * 2 } : undefined}
+      showsVerticalScrollIndicator={false}
+      initialNumToRender={80}
+      maxToRenderPerBatch={80}
+      windowSize={9}
+      // A page arriving above, or the screen's lines moving up with new
+      // output, keeps the line you're reading where it is.
+      maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+      onScrollBeginDrag={() => {
+        dragged.current = true;
+      }}
+      onScroll={(e) => {
+        const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+        const bottom = contentOffset.y + layoutMeasurement.height >= contentSize.height - 40;
+        if (bottom && !atBottom.current) onBottom?.();
+        atBottom.current = bottom;
+        if (dragged.current && contentOffset.y < layoutMeasurement.height * 2) onTop?.();
+      }}
+      scrollEventThrottle={100}
+      onContentSizeChange={() => atBottom.current && list.current?.scrollToEnd({ animated: false })}
+    />
   );
 
   return (
@@ -79,29 +174,14 @@ export function Pane({ screen, denied }: { screen: TerminalScreen | null; denied
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
       accessibilityLabel="The terminal's screen"
     >
-      {denied ?? (
-        <ScrollView
-          ref={scroller as never}
-          showsVerticalScrollIndicator={false}
-          onScroll={(e) => {
-            const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
-            atBottom.current =
-              contentOffset.y + layoutMeasurement.height >= contentSize.height - 40;
-          }}
-          scrollEventThrottle={100}
-          onContentSizeChange={() =>
-            atBottom.current && scroller.current?.scrollToEnd({ animated: false })
-          }
-        >
-          {wide ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              {body}
-            </ScrollView>
-          ) : (
-            body
-          )}
-        </ScrollView>
-      )}
+      {denied ??
+        (wide ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            {lines}
+          </ScrollView>
+        ) : (
+          lines
+        ))}
     </View>
   );
 }

@@ -49,6 +49,12 @@ export const AgentState = z.enum(["working", "waiting", "idle", "done"]);
 
 export const Question = z.object({
   text: z.string(),
+  /**
+   * What the question is about, from above it on the agent's screen ("Bash
+   * command\npnpm test\nRun the test suite"): lines joined by \n. Absent
+   * from an older laptop, "" when there's nothing.
+   */
+  context: z.string().optional(),
   options: z.array(z.object({ key: z.string(), label: z.string() })),
   /** Identifies this exact question, so a late answer can't hit the next one. */
   hash: z.string(),
@@ -255,6 +261,11 @@ export interface AgentUpdate extends AgentPage {
   queued: string[];
   /** What it's doing right now, when it's working. */
   status: string | null;
+  /**
+   * The reply it's writing, from its screen, until its history has it
+   * (2026-12-14; a laptop from before doesn't say).
+   */
+  writing?: string | null;
 }
 
 export const Project = z.object({
@@ -452,8 +463,19 @@ export const TerminalScreen = z.object({
   rows: z.number(),
   /** Lines of history above the screen in `text`. */
   above: z.number(),
+  /** Lines in the pane's whole history (a laptop from before 2026-12-14 doesn't say). */
+  history: z.number().optional(),
 });
 export type TerminalScreen = z.infer<typeof TerminalScreen>;
+
+/** Older lines of a terminal's history: `count` lines from line `first` (0 is the oldest kept). */
+export const TerminalLines = z.object({
+  text: z.string(),
+  first: z.number(),
+  count: z.number(),
+  history: z.number(),
+});
+export type TerminalLines = z.infer<typeof TerminalLines>;
 
 /** A finished root request: how it ended, who answered, each command's outcome. */
 export const RootHistoryEntry = z.object({
@@ -745,7 +767,8 @@ export interface LaptopServices {
     newTab(session: string): Promise<Done<TerminalTab[]>>;
     newSession(name: string | null, cols: number, rows: number): Promise<Done<TerminalSession[]>>;
     closeTab(id: string): Promise<Done<TerminalTab[]>>;
-    screen(id: string, history: number): Promise<TerminalScreen>;
+    screen(id: string, history: number, from?: number | null): Promise<TerminalScreen>;
+    older(id: string, before: number, count: number): Promise<TerminalLines>;
     send(id: string, text: string | null, keys: string[]): Promise<void>;
     action(id: string, what: "split" | "scroll"): Promise<void>;
   };
@@ -1452,12 +1475,33 @@ const terminal = api.router({
       z.object({
         id: TabId,
         history: z.number().int().min(0).max(2000).default(200),
+        /**
+         * Every line from this one of the history down, instead of `history`
+         * lines: the phone reading back pins where its older lines end.
+         */
+        from: z.number().int().min(0).nullable().optional(),
         /** The hash of the screen the phone has: if it's still the same, only that is said. */
         unless: z.string().max(64).optional(),
       }),
     )
     .query(async ({ ctx, input }) =>
-      unlessSame(await ctx.services.terminal.screen(input.id, input.history), input.unless),
+      unlessSame(
+        await ctx.services.terminal.screen(input.id, input.history, input.from ?? null),
+        input.unless,
+      ),
+    ),
+  /** Older lines of the history, read back a page at a time (2026-12-14). */
+  older: p
+    .meta({ cap: "terminal" })
+    .input(
+      z.object({
+        id: TabId,
+        before: z.number().int().min(0),
+        count: z.number().int().min(1).max(5000).default(1000),
+      }),
+    )
+    .query(async ({ ctx, input }) =>
+      ctx.services.terminal.older(input.id, input.before, input.count),
     ),
   type: p
     .meta({ cap: "terminal" })

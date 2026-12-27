@@ -85,6 +85,8 @@ kind = "none"
 EOF
 cat > "$D/env.sh" <<EOF
 export HOME=$H XDG_CONFIG_HOME=$D/cfg XDG_STATE_HOME=$D/state XDG_DATA_HOME=$D/data XDG_RUNTIME_DIR=$D/run TMUX_TMPDIR=$D/run
+# Never the real ekatva-link (it would take turns with the real session: 2026-12-14).
+export EKATVA_LINK=off
 unset TMUX TMUX_PANE WAYLAND_DISPLAY SWAYSOCK I3SOCK DISPLAY DBUS_SESSION_BUS_ADDRESS SSH_AUTH_SOCK LD_PRELOAD
 EOF
 (source "$D/env.sh"; nohup dbus-run-session -- node "$repo/apps/daemon/bin/ekatva.js" daemon > "$D/daemon.log" 2>&1 &)

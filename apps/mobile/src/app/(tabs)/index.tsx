@@ -14,7 +14,6 @@ import { AppearanceTile } from "../../ui/home/appearance-tile";
 import { DeviceTile } from "../../ui/home/device-tile";
 import { JyotiTile } from "../../ui/home/jyoti-tile";
 import { LevelTile } from "../../ui/home/level-tile";
-import { LinkWait } from "../../ui/home/link-wait";
 import { MediaTile } from "../../ui/home/media-tile";
 import { AsksRow, Tools } from "../../ui/home/parts";
 import { PowerRow } from "../../ui/home/power-row";
@@ -117,14 +116,7 @@ function LaptopHome() {
       </Page>
     );
 
-  // Not linked: the connecting screen, not Home's tiles with nothing in them.
-  if (link.status === "connecting" || link.status === "offline")
-    return (
-      <Page scroll={false}>
-        {head}
-        <LinkWait />
-      </Page>
-    );
+  // Not linked: the connecting screen covers the whole app (ui/connecting-cover.tsx).
 
   const jyotiLevel: JyotiLevel = level ?? jyoti.data?.level ?? status.data?.jyoti ?? "off";
 

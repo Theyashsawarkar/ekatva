@@ -159,14 +159,31 @@ the laptop's app shelf, then the phone downloads and installs it:
 - **Every build gets installed**: one at a time, in the order sent (the rest
   wait). The download is checked before installing (its size, that Android
   can read it, and its hash against the shelf's) and fetched again, up to
-  three times, if it arrived damaged.
-- **Where it is, at a glance**: a strip above the tab bar on every screen (a
-  ring filling around the app's logo, "Downloading · 42%", how many more are
-  coming), and a notification with a progress bar outside the app, updated in
-  place. Tap either one for the Apps tab.
-- **On their way**, at the top of the Apps tab, lists every install with its
-  progress. One that failed stays there, with **Try again** and **Dismiss**,
-  until you choose; once you've seen how one ended there, the strip lets it go.
+  three times, if it arrived damaged. If the link to the laptop drops
+  mid-download, it waits for the laptop (up to two minutes) and goes on from
+  where it stopped.
+- **Each app with its own icon**: Android's icon when the app is on the
+  phone; for a build not installed yet, the icon the laptop read out of the
+  APK when it was shelved (with the Android SDK's `aapt2`; without the SDK,
+  the app's first letter).
+- **Where it is, at a glance**: the Apps icon in the tab bar. A thin ring
+  around it fills as the download runs (it spins while an install waits or
+  Android installs it); then a green dot (installed) or a red one (it didn't
+  finish) stays until you open the Apps tab. An amber dot means an app on the
+  phone waits to link. Outside the app, a notification with a progress bar,
+  updated in place; tap it for the Apps tab.
+- **On their way**, at the top of the Apps tab: the install running now as a
+  card with its three stages (Download → Check → Install), its percent,
+  speed and time left; the ones waiting below it, numbered in the order they
+  go. A finished one has **Open**. One that failed stays there, with the step it
+  stopped at and **Dismiss**, until you choose; once you've seen how one ended
+  there, the dot goes.
+- **Download and install are separate steps**: the checked download stays on
+  the phone until its app is installed. An install that failed (you said no in
+  Android's dialog, or Android refused) offers **Install again** (**Update
+  again** for an update), which installs that same file after checking it's
+  still whole; only a failed download is downloaded again (**Download
+  again**). Dismiss deletes the download.
 
 ## Building a phone app
 

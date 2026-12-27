@@ -7,9 +7,10 @@
 import type { PhonePackage, ShelfItem } from "@ekatva/protocol";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppState, View } from "react-native";
-import type { PhonePackages } from "../core/packages";
+import type { InstallJob, PhonePackages } from "../core/packages";
 import { AppLogo } from "./app-logo";
 import { errorText } from "./errors";
+import { useInstalls } from "./install-progress";
 import { H2, List, Pill, Txt, toast } from "./lac";
 import { useApp, useLink } from "./state";
 import { k } from "./theme";
@@ -56,6 +57,7 @@ export function InstalledApps({
 }) {
   const { session } = useApp();
   const packages = session?.services.packages ?? null;
+  const { jobs, packages: queue } = useInstalls();
   const [list, setList] = useState<PhonePackage[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -132,7 +134,16 @@ export function InstalledApps({
   }, [list, query, sort]);
 
   const builds = useMemo(() => {
-    const out = newest.filter((it) => matches(query, `${it.label} ${it.package} ${it.from}`));
+    // New: not on the phone, or newer than what is (an install of the same
+    // version again isn't news; one under way or failed stays until it's done).
+    const out = newest.filter((it) => {
+      const have = (list ?? []).find((p) => p.package === it.package && p.present);
+      const job = jobs.some((j) => j.id === it.id && j.stage !== "done");
+      return (
+        (job || !have || it.versionCode > have.versionCode) &&
+        matches(query, `${it.label} ${it.package} ${it.from}`)
+      );
+    });
     const byName = (a: ShelfItem, b: ShelfItem) => a.label.localeCompare(b.label);
     return out.sort((a, b) =>
       sort === "oldest"
@@ -143,7 +154,7 @@ export function InstalledApps({
             ? byName(b, a)
             : b.at - a.at,
     );
-  }, [newest, query, sort]);
+  }, [newest, list, jobs, query, sort]);
   const count = builds.length + shown.length;
   useEffect(() => onCount?.(count), [count, onCount]);
 
@@ -174,17 +185,14 @@ export function InstalledApps({
           <List style={{ marginBottom: 18 }}>
             {builds.map((it) => {
               const have = list?.find((p) => p.package === it.package && p.present);
-              const verb = !have
-                ? "Install"
-                : it.versionCode > have.versionCode
-                  ? `Update to ${it.versionName}`
-                  : "Reinstall";
+              const verb = have ? `Update to ${it.versionName}` : "Install";
+              const job = jobs.find((j) => j.id === it.id && j.stage !== "done");
               return (
                 <View
                   key={it.id}
                   style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 14 }}
                 >
-                  <AppLogo name={it.label} pkg={have ? it.package : null} size={42} />
+                  <AppLogo name={it.label} pkg={it.package} fallback={it.icon} size={42} />
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Txt w="600" size={15} lines={1}>
                       {it.label}{" "}
@@ -197,13 +205,26 @@ export function InstalledApps({
                       {have ? ` · on the phone: ${have.versionName}` : ""}
                     </Txt>
                   </View>
-                  <Pill
-                    label={busy === `get ${it.id}` ? "…" : verb}
-                    tone={have && it.versionCode <= have.versionCode ? "ghost" : "amber"}
-                    onPress={() =>
-                      void run(`get ${it.id}`, () => packages.fetch(it, "you, on the phone"))
-                    }
-                  />
+                  {job ? (
+                    <JobState
+                      j={job}
+                      onRetry={() =>
+                        // How it ends shows in "On their way" above: no toast as well.
+                        void queue?.retry(job.id).catch(() => undefined)
+                      }
+                    />
+                  ) : (
+                    <Pill
+                      label={verb}
+                      tone="amber"
+                      onPress={() =>
+                        // Starts it; "On their way" above follows it (no busy button here).
+                        void packages.fetch(it, "you, on the phone").catch((e: unknown) => {
+                          if (!jobs.some((j) => j.id === it.id)) toast(errorText(e));
+                        })
+                      }
+                    />
+                  )}
                 </View>
               );
             })}
@@ -216,7 +237,12 @@ export function InstalledApps({
           {shown.map((p) => (
             <View key={p.package} style={{ paddingVertical: 12, paddingHorizontal: 14, gap: 8 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-                <AppLogo name={p.label} pkg={p.present ? p.package : null} size={42} />
+                <AppLogo
+                  name={p.label}
+                  pkg={p.package}
+                  fallback={newest.find((x) => x.package === p.package)?.icon}
+                  size={42}
+                />
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Txt w="600" size={15} lines={1} color={p.present ? k.text : k.sub}>
                     {p.label}{" "}
@@ -268,5 +294,39 @@ export function InstalledApps({
         </List>
       )}
     </View>
+  );
+}
+
+/** Where a build's install is, in its row: words while it runs, the step again when it failed. */
+function JobState({ j, onRetry }: { j: InstallJob; onRetry: () => void }) {
+  if (j.stage === "failed")
+    return (
+      <Pill
+        label={
+          j.failedAt === "install"
+            ? j.update
+              ? "Update again"
+              : "Install again"
+            : "Download again"
+        }
+        tone="amber"
+        onPress={onRetry}
+      />
+    );
+  const pct = j.size ? Math.round((Math.min(j.got, j.size) / j.size) * 100) : 0;
+  const text =
+    j.stage === "queued"
+      ? "Waiting"
+      : j.stage === "downloading"
+        ? pct < 100
+          ? `${pct}%`
+          : "Checking"
+        : j.update
+          ? "Updating…"
+          : "Installing…";
+  return (
+    <Txt size={13.5} w="600" color={k.sub} style={{ paddingHorizontal: 6 }}>
+      {text}
+    </Txt>
   );
 }

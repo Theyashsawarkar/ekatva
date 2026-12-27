@@ -15,7 +15,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Done, ShelfItem } from "@ekatva/protocol";
 import { TRPCError } from "@trpc/server";
-import { readApk } from "./apk.js";
+import { apkIcon, readApk } from "./apk.js";
 
 export const SHELF_DIR = join(homedir(), ".local/share/ekatva/shelf");
 
@@ -68,9 +68,18 @@ export class Shelf {
     await rename(tmp, this.index);
   }
 
-  /** Newest first. */
+  /** Newest first. Builds shelved before icons were read get theirs now (once). */
   async list(): Promise<ShelfItem[]> {
-    return (await this.items()).sort((a, b) => b.at - a.at).map(pub);
+    let items = await this.items();
+    if (items.some((x) => x.icon === undefined))
+      items = await this.one(async () => {
+        const all = await this.items();
+        for (const x of all)
+          if (x.icon === undefined) x.icon = await apkIcon(x.file).catch(() => null);
+        await this.save(all);
+        return all;
+      });
+    return items.sort((a, b) => b.at - a.at).map(pub);
   }
 
   private async get(id: string): Promise<Stored> {
@@ -120,6 +129,7 @@ export class Shelf {
       sha256: hash,
       from,
       at: this.now(),
+      icon: await apkIcon(file).catch(() => null),
       file,
     };
     const all = await this.items();

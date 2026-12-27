@@ -28,6 +28,7 @@ import {
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { trustOf } from "./agents/question-dock";
+import { OptionRow, QuestionContext } from "./agents/question-parts";
 import { agentRoute } from "./agents/route";
 import { errorText } from "./errors";
 import { Icon } from "./icon";
@@ -42,6 +43,8 @@ interface FromAgent {
   pane: string;
   hash: string;
   keys: string[];
+  /** What it's about, from its screen (a permission prompt's command). */
+  context: string;
 }
 
 /** A question on an agent's screen (Claude Code's, in tmux) as a sheet's question. */
@@ -75,7 +78,7 @@ function agentAsk(a: AgentSession): { ask: AgentAsk; from: FromAgent } | null {
         },
       ],
     },
-    from: { pane: a.id, hash: q.hash, keys: options.map((o) => o.key) },
+    from: { pane: a.id, hash: q.hash, keys: options.map((o) => o.key), context: q.context ?? "" },
   };
 }
 
@@ -147,6 +150,7 @@ export function AskSheets() {
         setAway={away$}
         onSend={answer}
         typed={false}
+        context={theirs.from.context}
         aside={{ label: "Open", onPress: () => router.push(agentRoute(pane)) }}
         where="on its screen on the laptop"
       />
@@ -178,6 +182,7 @@ function AskSheet({
   typed: canType = true,
   aside,
   where = "also on the laptop",
+  context,
 }: {
   ask: AgentAsk;
   more: number;
@@ -189,6 +194,8 @@ function AskSheet({
   /** In Dismiss's place (an agent's screen question can't be dismissed, only answered). */
   aside?: { label: string; onPress: () => void };
   where?: string;
+  /** An agent's screen question: what it's about, shown above it. */
+  context?: string;
 }) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -418,6 +425,7 @@ function AskSheet({
                 {ask.reason}
               </Txt>
             ) : null}
+            {step === 0 ? <QuestionContext context={context} lines={10} /> : null}
             <Txt size={11.5} w="600" color={k.mute} style={{ letterSpacing: 0.6 }}>
               {(q.header ? `${q.header} · ` : "").toUpperCase()}
               {q.multi ? "PICK ANY" : "PICK ONE"}
@@ -425,55 +433,18 @@ function AskSheet({
             <Txt size={19} w="600" style={{ lineHeight: 26, marginTop: 6, marginBottom: 6 }}>
               {q.question}
             </Txt>
-            {q.options.map((o, i) => {
-              const on = mine.includes(i);
-              const rec = REC.test(o.label);
-              return (
-                <Pressable
-                  key={o.label}
-                  onPress={() => pick(i)}
-                  disabled={busy}
-                  accessibilityRole={q.multi ? "checkbox" : "radio"}
-                  accessibilityState={{ checked: on }}
-                  accessibilityLabel={`${o.label.replace(REC, "")}${rec ? ", recommended" : ""}. ${o.description}`}
-                  style={({ pressed }) => [
-                    s.opt,
-                    {
-                      borderColor: on ? k.text : k.line,
-                      backgroundColor: on || pressed ? k.lift : "transparent",
-                    },
-                  ]}
-                >
-                  <Mark on={on} multi={q.multi} />
-                  <View style={{ flex: 1 }}>
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 8,
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <Txt size={15} w="600">
-                        {o.label.replace(REC, "")}
-                      </Txt>
-                      {rec ? (
-                        <View style={s.rec}>
-                          <Txt size={10.5} w="700" color={k.brass}>
-                            Recommended
-                          </Txt>
-                        </View>
-                      ) : null}
-                    </View>
-                    {o.description ? (
-                      <Txt size={13} color={k.sub} style={{ marginTop: 3, lineHeight: 18 }}>
-                        {o.description}
-                      </Txt>
-                    ) : null}
-                  </View>
-                </Pressable>
-              );
-            })}
+            {q.options.map((o, i) => (
+              <OptionRow
+                key={o.label}
+                label={o.label.replace(REC, "")}
+                description={o.description}
+                on={mine.includes(i)}
+                multi={q.multi}
+                recommended={REC.test(o.label)}
+                disabled={busy}
+                onPress={() => pick(i)}
+              />
+            ))}
             {canType ? (
               <TextInput
                 value={texts[step] ?? ""}
@@ -561,32 +532,6 @@ function AskSheet({
   );
 }
 
-function Mark({ on, multi }: { on: boolean; multi: boolean }) {
-  return (
-    <View
-      style={{
-        width: 22,
-        height: 22,
-        marginTop: 1,
-        borderRadius: multi ? 7 : 11,
-        borderWidth: 1.5,
-        borderColor: on ? k.text : k.line2,
-        backgroundColor: on ? k.text : "transparent",
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      {on ? (
-        multi ? (
-          <Icon name="check" size={14} color={k.ink} />
-        ) : (
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: k.ink }} />
-        )
-      ) : null}
-    </View>
-  );
-}
-
 const s = StyleSheet.create({
   sheet: {
     backgroundColor: k.ink2,
@@ -622,22 +567,6 @@ const s = StyleSheet.create({
     justifyContent: "center",
   },
   step: { borderWidth: 1, borderRadius: 99, paddingHorizontal: 11, paddingVertical: 6 },
-  opt: {
-    flexDirection: "row",
-    gap: 12,
-    alignItems: "flex-start",
-    borderWidth: 1,
-    borderRadius: 18,
-    padding: 14,
-    marginTop: 9,
-  },
-  rec: {
-    borderWidth: 1,
-    borderColor: `${k.brass}66`,
-    borderRadius: 99,
-    paddingHorizontal: 7,
-    paddingVertical: 1,
-  },
   input: {
     marginTop: 9,
     borderWidth: 1,

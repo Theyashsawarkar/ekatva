@@ -11,13 +11,19 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Pressable, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { cached } from "../core/unchanged";
+import { parseAnsi } from "../ui/ansi";
 import { errorText } from "../ui/errors";
 import { Icon } from "../ui/icon";
 import { Item, List, Navbar, Txt, toast } from "../ui/lac";
 import { useApp, useLink, usePoll } from "../ui/state";
 import { Dock, type DockAction } from "../ui/terminal/dock";
-import { fitting, Pane } from "../ui/terminal/pane";
+import { fitting, Pane, type ReadBack } from "../ui/terminal/pane";
 import { k } from "../ui/theme";
+
+/** History lines above the screen while you're at the bottom; older ones are read as you scroll up. */
+const LIVE = 300;
+/** Older lines read at a time. */
+const PAGE = 1000;
 
 export default function Terminal() {
   const { session, confirm } = useApp();
@@ -53,18 +59,62 @@ export default function Terminal() {
   );
   const list: TerminalTab[] = tabs.data ?? [];
   const current = list.find((t) => t.id === tab) ?? list.find((t) => t.active) ?? list[0];
+  // Reading back: older lines, a page at a time, and where the live screen is pinned.
+  const [back, setBack] = useState<ReadBack | null>(null);
+  const pinned = back && back.tab === current?.id ? back.from : null;
   // The screen comes back whole only when it changed (most ticks it hasn't).
   const [last] = useState(() => cached<TerminalScreen>());
   const screen = usePoll(
     () =>
       allowed && current && client
         ? client.terminal.screen
-            .query({ id: current.id, history: 300, unless: last.unless })
+            .query({
+              id: current.id,
+              history: LIVE,
+              ...(pinned !== null ? { from: pinned } : {}),
+              unless: last.unless,
+            })
             .then((a) => last.take(a))
         : null,
-    [client, allowed, current?.id],
+    [client, allowed, current?.id, pinned],
     350,
   );
+
+  // Scrolled to the top of what's here: the page of older lines before it.
+  const reading = useRef(false);
+  const readBack = async () => {
+    const s = screen.data;
+    if (!client || !current || !s?.history || reading.current) return;
+    const live = s.history - s.above;
+    // Pinned and still lined up with the screen: before the oldest line here.
+    const mine = back?.tab === current.id && back.from === live ? back : null;
+    if (mine?.first === 0) return;
+    const before = mine ? mine.first : live;
+    if (before <= 0) return;
+    reading.current = true;
+    setBack({
+      tab: current.id,
+      from: mine?.from ?? live,
+      first: before,
+      lines: mine?.lines ?? [],
+      busy: true,
+    });
+    try {
+      const r = await client.terminal.older.query({ id: current.id, before, count: PAGE });
+      const lines = r.count ? parseAnsi(r.text).slice(0, r.count) : [];
+      while (lines.length < r.count) lines.push([]);
+      setBack((b) =>
+        b && b.tab === current.id && b.first === before
+          ? { ...b, first: r.first, lines: [...lines, ...b.lines], busy: false }
+          : b,
+      );
+    } catch (e) {
+      setBack((b) => (b ? { ...b, busy: false } : b));
+      toast(errorText(e));
+    } finally {
+      reading.current = false;
+    }
+  };
 
   // The picker says what runs in each session.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per opening
@@ -270,6 +320,9 @@ export default function Terminal() {
         >
           <Pane
             screen={screen.data}
+            older={back && back.tab === current?.id ? back : null}
+            onTop={() => void readBack()}
+            onBottom={() => back && setBack(null)}
             denied={
               blocked ? (
                 <View

@@ -17,6 +17,8 @@ describe("reading Claude Code's screen", () => {
     const s = readScreen(screen("permission"));
     expect(s.state).toBe("waiting");
     expect(s.question?.text).toBe("Do you want to proceed?");
+    // What it'd allow, from the box above the question.
+    expect(s.question?.context).toBe("Bash command\n\npnpm test\nRun the test suite after the fix");
     expect(s.question?.options.map((o) => o.key)).toEqual(["1", "2", "3"]);
     expect(s.question?.options[0]?.label).toBe("Yes");
     expect(s.question?.options[2]?.label).toMatch(/^No, and tell Claude/);
@@ -42,6 +44,31 @@ describe("reading Claude Code's screen", () => {
     ).question?.hash;
     expect(a).toBe(readScreen(screen("permission")).question?.hash);
     expect(a).not.toBe(b);
+  });
+
+  it("the same words for another command are another question", () => {
+    const a = readScreen(screen("permission")).question?.hash;
+    const b = readScreen(screen("permission").replace("pnpm test  ", "rm -rf x  ")).question?.hash;
+    expect(a).not.toBe(b);
+  });
+
+  it("a prompt under a rule (no box): its context stops at the rule and the agent's lines", () => {
+    const cap = [
+      "● Pushing the branch.",
+      "",
+      "─".repeat(60),
+      " Bash command",
+      "",
+      "   git push origin main",
+      "   Push the branch",
+      "",
+      " Do you want to proceed?",
+      " ❯ 1. Yes",
+      "   2. No",
+    ].join("\n");
+    const q = readScreen(cap).question;
+    expect(q?.text).toBe("Do you want to proceed?");
+    expect(q?.context).toBe("Bash command\n\ngit push origin main\nPush the branch");
   });
 });
 

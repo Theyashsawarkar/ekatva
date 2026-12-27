@@ -78,7 +78,7 @@ function Step({ t, load }: { t: Tool; load: LoadOutput }) {
 }
 
 /** A run of tool calls: one line, its steps when opened. One that's running or failed says so. */
-function Steps({ items, load }: { items: Tool[]; load: LoadOutput }) {
+export function Steps({ items, load }: { items: Tool[]; load: LoadOutput }) {
   const [open, setOpen] = useState(false);
   const last = items.at(-1) as Tool;
   const running = items.find((t) => t.state === "running");

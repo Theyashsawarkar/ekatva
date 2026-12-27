@@ -2,8 +2,9 @@
  * An app's logo (2026-12-01): its own launcher icon, read from Android for
  * apps on this phone (by package), or given as a PNG (laptop apps, from the
  * laptop). Until it's there, or when there's none, the app's first letter on
- * a rounded square. Icons are kept once read, so scrolling doesn't ask again;
- * a miss isn't kept, and coming back to ekatva reads them again (an app
+ * a rounded square. A build from the laptop's shelf brings its own icon
+ * (`fallback`), shown until the app is on the phone. Icons are kept once
+ * read, so scrolling doesn't ask again; a miss isn't kept, and coming back to ekatva reads them again (an app
  * installed or updated meanwhile shows its new icon).
  */
 import { useEffect, useState } from "react";
@@ -49,6 +50,7 @@ export function AppLogo({
   name,
   pkg,
   png,
+  fallback,
   size = 44,
   tint = k.brass2,
 }: {
@@ -57,11 +59,13 @@ export function AppLogo({
   pkg?: string | null;
   /** Or the icon itself (base64 PNG), e.g. a laptop app's. */
   png?: string | null;
+  /** The icon read from the build on the laptop (a data URL): shown while the phone has none of its own. */
+  fallback?: string | null;
   size?: number;
   tint?: string;
 }) {
   const fromPhone = useAppIcon(png ? null : pkg, size);
-  const uri = png ? `data:image/png;base64,${png}` : fromPhone;
+  const uri = png ? `data:image/png;base64,${png}` : (fromPhone ?? fallback ?? null);
   const radius = Math.round(size * 0.3);
   if (uri)
     return (

@@ -43,9 +43,12 @@ import type { Secrets } from "./vault";
 /**
  * How long to wait for a socket to open: a few seconds on this network; more
  * through the tunnel, which on mobile data is a DNS lookup, TLS and a hop
- * through Cloudflare before the laptop even sees it.
+ * through Cloudflare before the laptop even sees it. 20 s there (2026-12-14):
+ * with a dead address family the phone tries an address or two of it
+ * (4 s each, LinkSockets.kt) before the one that works, and a socket that
+ * opens after the phone stopped waiting is wasted, the next try starting over.
  */
-const openWait = (via: "lan" | "tunnel") => (via === "tunnel" ? 10_000 : 4000);
+const openWait = (via: "lan" | "tunnel") => (via === "tunnel" ? 20_000 : 4000);
 
 export type Opener = (url: string, timeoutMs: number) => Promise<Transport>;
 

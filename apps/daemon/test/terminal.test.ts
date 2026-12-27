@@ -1,7 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { tmuxOn } from "../src/services/agents.js";
-import { FIRST_SESSION, keyName, sessionName, TerminalService } from "../src/services/terminal.js";
+import {
+  dropLines,
+  FIRST_SESSION,
+  keyName,
+  sessionName,
+  TerminalService,
+} from "../src/services/terminal.js";
 
 // A private tmux server: the user's own sessions are never touched.
 const socket = `ekatva-term-test-${randomBytes(4).toString("hex")}`;
@@ -57,6 +63,47 @@ describe("a terminal on the laptop's tmux", () => {
     // A window of any session can be read, by its id.
     expect((await term.screen(tab?.id ?? "", 0)).cols).toBe(48);
   }, 20_000);
+
+  it("reads the whole history back, a page at a time, and pins the screen to it", async () => {
+    const made = await term.newSession("long", 60, 10);
+    expect(made.value.some((s) => s.name === "long")).toBe(true);
+    const [tab] = await term.tabs("long");
+    const id = tab?.id ?? "";
+    await term.send(id, "for i in $(seq 1 600); do echo line-$i; done; echo all-done", ["Enter"]);
+    let screen = await term.screen(id, 50);
+    await until(async () => {
+      screen = await term.screen(id, 50);
+      return /all-done\n/.test(screen.text) && (screen.history ?? 0) > 590;
+    });
+    const hist = screen.history ?? 0;
+    // 50 lines above the screen: the lines before them are read back.
+    expect(screen.above).toBe(50);
+    const live = hist - screen.above;
+    const page = await term.older(id, live, 100);
+    expect(page.first).toBe(live - 100);
+    expect(page.count).toBe(100);
+    expect(page.text.split("\n")).toHaveLength(100);
+    // They meet the screen's first line exactly: nothing missing, nothing twice.
+    const firstLive = screen.text.split("\n")[0];
+    const lastOld = page.text.split("\n").at(-1);
+    const n = (l?: string) => Number(/line-(\d+)/.exec(l ?? "")?.[1]);
+    expect(n(firstLive)).toBe(n(lastOld) + 1);
+    // All the way up: the first line kept, and nothing before it.
+    const start = await term.older(id, 100, 1000);
+    expect(start.first).toBe(0);
+    expect(start.count).toBe(100);
+    expect((await term.older(id, 0, 10)).count).toBe(0);
+    // Pinned: every line from there down, however much comes after.
+    const pinned = await term.screen(id, 50, live);
+    expect(pinned.history! - pinned.above).toBe(live);
+    expect(pinned.text.split("\n")[0]).toBe(firstLive);
+  }, 30_000);
+
+  it("drops a text's first lines", () => {
+    expect(dropLines("a\nb\nc", 0)).toBe("a\nb\nc");
+    expect(dropLines("a\nb\nc", 2)).toBe("c");
+    expect(dropLines("a\nb", 5)).toBe("");
+  });
 
   it("refuses what isn't a tab, a session or a key", async () => {
     await expect(term.screen("%3", 10)).rejects.toThrow(/not a terminal tab/);

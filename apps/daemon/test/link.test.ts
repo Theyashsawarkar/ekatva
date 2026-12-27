@@ -439,3 +439,22 @@ describe.skipIf(!BIN)("ekatva-link", () => {
     greetd.close();
   });
 });
+
+describe("only the session's daemon attaches to the installed link", () => {
+  it("attaches from /run/user/<uid>, never from a made-up laptop's runtime dir unless told", async () => {
+    const { attachesToLink } = await import("../src/link.js");
+    expect(attachesToLink({ XDG_RUNTIME_DIR: "/run/user/1000" }, true, 1000)).toBe(true);
+    expect(attachesToLink({ XDG_RUNTIME_DIR: "/tmp/ekd.x/run" }, true, 1000)).toBe(false);
+    expect(
+      attachesToLink(
+        { XDG_RUNTIME_DIR: "/tmp/x", EKATVA_LINK_SOCKET: "/tmp/x/s.sock" },
+        true,
+        1000,
+      ),
+    ).toBe(true);
+    expect(
+      attachesToLink({ XDG_RUNTIME_DIR: "/run/user/1000", EKATVA_LINK: "off" }, true, 1000),
+    ).toBe(false);
+    expect(attachesToLink({ XDG_RUNTIME_DIR: "/run/user/1000" }, false, 1000)).toBe(false);
+  });
+});

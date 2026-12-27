@@ -9,7 +9,7 @@ reads each one's state from its screen:
 | State | What you see |
 |---|---|
 | **working** | It's running (its status line says "esc to interrupt"), with what it's doing. |
-| **waiting** | It's asking: the question and its options, exactly as on screen (numbered ones, and menus without numbers like "do you trust this folder?", answered by moving the cursor). |
+| **waiting** | It's asking: the question, what it's about (a permission prompt's command, in a code card) and its options, exactly as on screen (numbered ones, and menus without numbers like "do you trust this folder?", answered by moving the cursor). |
 | **done** | It finished its turn and is waiting for you (Claude's Stop hook marked it). |
 | **idle** | Nothing happening. |
 
@@ -26,17 +26,35 @@ output. Other agents are read from their screen.
 
 - **Names** are Claude's own. Tap the name to rename the session (Claude's
   `/rename`: it changes on the laptop too).
+- **As it works**, the turn it's on is drawn live under the chat: the steps it
+  takes as it takes them (the running one spinning; open them to see what each
+  ran), what it's writing as soon as its screen shows it (Claude saves a reply
+  only once it's whole; the saved one then takes its place), and what it's
+  doing now. The phone looks twice a second while it works.
 - **While it works**, a message waits its turn in Claude's queue, shown above
-  the message box. **Send now** has Claude take it at once (its ctrl+x ctrl+s);
-  holding Send does both.
+  the message box: each message waiting in its own row, numbered in the order
+  Claude reads them. **Send now** has Claude take them at once (its ctrl+x
+  ctrl+s); holding Send does both.
+- **Accounts** (with vesha): the tile on Agents says which account is **in
+  use**, then the lineup after it: **Next** (where switching goes, green when
+  vesha switches by itself), then each **Then** in order, with how much of its
+  5-hour and weekly limits it has used, or why it's out (at a limit and when
+  it's back, or paused).
 - A message isn't typed over a question, or over words left unsent in Claude's
   box on the laptop: the phone says so instead.
 
 ## Answers land where you meant
 
-Each question has a hash. An answer carries the hash of the question you saw;
-the daemon re-reads the screen and sends the key only if the same question is
-still there. A late tap can't answer the next question by accident.
+A question looks the same wherever it shows (the sheet over any screen, the
+dock on the session's page, the tile on Agents): what it's about first, then
+the question, then the options. A tap picks an option; the button under them,
+which says the answer ("Answer: Yes"), sends it. A stray tap never answers.
+
+Each question has a hash, made of its words, what it's about and its options.
+An answer carries the hash of the question you saw; the daemon re-reads the
+screen and sends the key only if the same question is still there. A late tap
+can't answer the next question by accident, even one with the same words for
+another command.
 
 ## Projects
 

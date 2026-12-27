@@ -1,0 +1,18 @@
+# What a release of ekatva must pass (the nikasha skill). The tests use a made-up laptop and phone.
+
+[[check]]
+name = "types"
+run = "pnpm typecheck"
+quick = true
+timeout = 300
+
+[[check]]
+name = "lint"
+run = "pnpm lint"
+quick = true
+
+[[check]]
+name = "tests"
+run = "pnpm test"
+quick = true
+timeout = 600

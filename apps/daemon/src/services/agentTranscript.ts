@@ -193,3 +193,35 @@ export function transcript(capture: string): Transcript {
   // A status only counts while it's the last thing on screen.
   return { blocks: blocks.filter((b) => b.kind !== "tool" || b.title || b.output), status };
 }
+
+/** Words only, for telling whether two renderings say the same (the screen drops Markdown). */
+const words = (t: string) =>
+  t
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+/**
+ * The reply it's writing now, as the screen shows it (2026-12-14): the last
+ * thing it says after your last message, when the history doesn't have it
+ * yet. Claude Code saves a reply to its history only once it's whole, so the
+ * phone shows this until the saved one takes its place. `saved` is what the
+ * history says in this turn.
+ */
+export function writing(blocks: Block[], saved: string[]): string | null {
+  let last: Block | undefined;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i] as Block;
+    if (b.kind === "you") break;
+    if (b.kind === "says") {
+      last = b;
+      break;
+    }
+  }
+  if (last?.kind !== "says") return null;
+  const said = words(last.text);
+  if (!said) return null;
+  // Already saved (or the end of a saved one, its start scrolled off the screen).
+  if (saved.some((t) => words(t).includes(said))) return null;
+  return last.text;
+}

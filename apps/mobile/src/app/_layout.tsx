@@ -8,8 +8,8 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { phone } from "../../modules/ekatva-phone";
 import { AppRequests } from "../ui/app-requests";
 import { AskSheets } from "../ui/ask-sheet";
+import { ConnectingCover } from "../ui/connecting-cover";
 import { ErrorBoundary } from "../ui/error-boundary";
-import { InstallProgress } from "../ui/install-progress";
 import { Toaster } from "../ui/lac";
 import { MergeSheets } from "../ui/merge-sheet";
 import { RingBanner } from "../ui/ring-banner";
@@ -56,7 +56,6 @@ export default function Root() {
             <AppRequests />
             <AskSheets />
             <MergeSheets />
-            <InstallProgress />
             <RingBanner />
             <Toaster />
           </AppProvider>
@@ -112,6 +111,8 @@ function Routes() {
           <Stack.Screen name="send" options={sheet} />
         </Stack.Protected>
       </Stack>
+      {/* Not linked: the connecting screen over every screen and the tab bar. */}
+      <ConnectingCover />
       {/* dvarapala's requests open their sheet by themselves, wherever you are. */}
       <RootOpener />
       {phase === "locked" ? <LockLayer /> : null}
